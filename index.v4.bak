@@ -1,0 +1,878 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#05070a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>SENTINEL — Real-time sight assistant</title>
+<meta name="description" content="SENTINEL narrates obstacles, reads text aloud and guides steps in real time using on-device AI. Two modes: blind assistance and trekking guidance.">
+<style>
+  :root{
+    --ink:#05070a; --panel:#0b1016; --line:rgba(255,255,255,.10);
+    --text:#f2f4f7; --dim:#96a0ad;
+    --go:#25d366; --warn:#ffc233; --danger:#ff3b30; --info:#4da3ff;
+    --pad: max(14px, env(safe-area-inset-bottom));
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--ink);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden;overscroll-behavior:none}
+  button{font-family:inherit;border:0;background:none;color:inherit;cursor:pointer}
+  #cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000;filter:contrast(1.05) saturate(1.1)}
+  #overlay{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+  .scrim-top{position:fixed;inset:0 0 auto 0;height:26vh;background:linear-gradient(#05070ae6,transparent);pointer-events:none}
+  .scrim-bot{position:fixed;inset:auto 0 0 0;height:46vh;background:linear-gradient(transparent,#05070af2 55%,#05070a);pointer-events:none}
+
+  /* ---------- top bar ---------- */
+  header{position:fixed;top:0;left:0;right:0;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;gap:12px;z-index:20}
+  .logo{font-weight:800;letter-spacing:.22em;font-size:13px}
+  .logo i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--go);margin-right:8px;
+    box-shadow:0 0 12px var(--go);animation:pulse 1.6s infinite}
+  @keyframes pulse{50%{opacity:.35;transform:scale(.8)}}
+  .status{margin-left:auto;display:flex;gap:8px;align-items:center;font-size:11px;letter-spacing:.08em;color:var(--dim)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}
+  .dot.on{background:var(--go);box-shadow:0 0 10px var(--go)}
+  .dot.warn{background:var(--warn)}
+  .dot.err{background:var(--danger)}
+
+  /* ---------- mode switch ---------- */
+  .modes{position:fixed;top:calc(52px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+    display:flex;gap:6px;padding:5px;border-radius:999px;background:#0b1016d9;border:1px solid var(--line);
+    backdrop-filter:blur(14px);z-index:20}
+  .modes button{padding:9px 18px;border-radius:999px;font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--dim)}
+  .modes button[aria-pressed="true"]{background:#fff;color:#05070a}
+
+  /* ---------- narration ---------- */
+  #narration{position:fixed;left:16px;right:16px;bottom:calc(190px + var(--pad));z-index:18;
+    background:#0b1016e6;border:1px solid var(--line);border-left:3px solid var(--info);border-radius:14px;
+    padding:14px 16px;backdrop-filter:blur(16px);min-height:76px;display:flex;flex-direction:column;gap:6px}
+  #narration .k{font-size:10px;letter-spacing:.18em;color:var(--dim);text-transform:uppercase}
+  #narration p{margin:0;font-size:15px;line-height:1.42;font-weight:520}
+  #narration.level-warn{border-left-color:var(--warn)}
+  #narration.level-danger{border-left-color:var(--danger);background:#2a0f0de6}
+
+  /* ---------- detected chips ---------- */
+  #statusBar{position:fixed;left:12px;bottom:calc(300px + var(--pad));z-index:19;display:flex;align-items:center;gap:10px;
+    padding:7px 12px;border-radius:999px;background:#0b1016d9;border:1px solid var(--line);backdrop-filter:blur(12px);
+    font-size:10.5px;letter-spacing:.06em;color:var(--dim);font-weight:650;text-transform:uppercase;max-width:calc(100% - 24px)}
+  #statusBar .live{display:flex;align-items:center;gap:6px;color:var(--go)}
+  #statusBar .live i{width:7px;height:7px;border-radius:50%;background:var(--go);box-shadow:0 0 10px var(--go);animation:pulse 1.4s infinite}
+  #statusBar .live.idle{color:var(--warn)} #statusBar .live.idle i{background:var(--warn);box-shadow:0 0 10px var(--warn);animation:none}
+  #statusBar .live.dead{color:var(--danger)} #statusBar .live.dead i{background:var(--danger);animation:none}
+  #statusBar .pulsebar{width:44px;height:3px;border-radius:2px;background:#1d2530;overflow:hidden;display:inline-block}
+  #statusBar .pulsebar b{display:block;height:100%;width:38%;background:var(--go);border-radius:2px;animation:slide 1.5s linear infinite}
+  @keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+  #chips{position:fixed;left:0;right:0;bottom:calc(276px + var(--pad));z-index:17;display:flex;gap:8px;padding:0 16px;overflow-x:auto;scrollbar-width:none}
+  #chips::-webkit-scrollbar{display:none}
+  .chip{flex:0 0 auto;padding:7px 12px;border-radius:999px;font-size:11px;font-weight:650;letter-spacing:.03em;
+    background:#0b1016cc;border:1px solid var(--line);color:var(--text);backdrop-filter:blur(10px);white-space:nowrap}
+  .chip .m{color:var(--dim);margin-left:6px;font-weight:500}
+
+  /* ---------- controls ---------- */
+  .controls{position:fixed;left:0;right:0;bottom:0;padding:0 16px var(--pad);z-index:20;
+    display:grid;grid-template-columns:1fr auto 1fr;align-items:end;gap:14px}
+  .pill{display:flex;flex-direction:column;align-items:center;gap:7px;padding:14px 10px;border-radius:16px;
+    background:#0b1016d9;border:1px solid var(--line);backdrop-filter:blur(14px);font-size:10px;letter-spacing:.1em;
+    color:var(--dim);font-weight:700;text-transform:uppercase;min-height:76px;justify-content:center}
+  .pill svg{width:22px;height:22px;stroke:var(--text);fill:none;stroke-width:1.8}
+  .pill:active{transform:scale(.97)}
+  .pill.busy{border-color:var(--info);color:var(--info)}
+  .main-btn{width:84px;height:84px;border-radius:50%;background:var(--go);color:#04120a;display:grid;place-items:center;
+    box-shadow:0 10px 40px #25d36655,0 0 0 6px #25d36622;transition:.18s}
+  .main-btn:active{transform:scale(.94)}
+  .main-btn svg{width:34px;height:34px;stroke:#04120a;fill:currentColor;stroke-width:0}
+  .main-btn.stop{background:var(--danger);box-shadow:0 10px 40px #ff3b3055,0 0 0 6px #ff3b3022}
+  .main-btn.stop svg{stroke:#fff;fill:none;stroke-width:2.4}
+
+  /* ---------- settings sheet ---------- */
+  .sheet{position:fixed;inset:auto 0 0 0;z-index:40;background:var(--panel);border:1px solid var(--line);
+    border-radius:22px 22px 0 0;padding:22px 20px calc(24px + var(--pad));transform:translateY(110%);
+    transition:transform .32s cubic-bezier(.22,1,.36,1);max-height:86vh;overflow:auto}
+  .sheet.open{transform:none}
+  .sheet h2{margin:0 0 4px;font-size:17px;letter-spacing:-.01em}
+  .sheet .sub{color:var(--dim);font-size:13px;margin:0 0 18px;line-height:1.5}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 0;border-top:1px solid var(--line)}
+  .row:first-of-type{border-top:0}
+  .row label{font-size:14px;font-weight:600}
+  .row small{display:block;color:var(--dim);font-size:12px;font-weight:400;margin-top:3px;line-height:1.4}
+  input[type=range]{width:130px;accent-color:var(--go)}
+  .toggle{width:50px;height:30px;border-radius:999px;background:#20272f;position:relative;transition:.2s}
+  .toggle[aria-pressed="true"]{background:var(--go)}
+  .toggle i{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:.2s}
+  .toggle[aria-pressed="true"] i{left:23px}
+  .close{position:absolute;top:14px;right:16px;font-size:13px;color:var(--dim);letter-spacing:.1em}
+
+  /* ---------- onboarding / permissions ---------- */
+  .gate{position:fixed;inset:0;z-index:60;background:radial-gradient(900px 500px at 50% 0%,#0e1620,#05070a 70%);
+    display:flex;flex-direction:column;justify-content:center;padding:26px;gap:18px}
+  .gate .brand{font-size:34px;font-weight:800;letter-spacing:-.02em;line-height:1}
+  .gate .brand em{font-style:normal;color:var(--go)}
+  .gate p{color:#b9c2cd;font-size:15px;line-height:1.55;margin:0;max-width:38ch}
+  .gate ul{margin:0;padding-left:18px;color:#b9c2cd;font-size:14px;line-height:1.7}
+  .gate .go{background:var(--go);color:#04120a;font-weight:800;letter-spacing:.04em;padding:17px;border-radius:16px;
+    font-size:15px;text-align:center;box-shadow:0 12px 40px #25d36644}
+  .gate .fine{color:#6d7784;font-size:11.5px;line-height:1.5}
+  .hidden{display:none !important}
+  @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="overlay"></canvas>
+<div class="scrim-top"></div><div class="scrim-bot"></div>
+
+<header>
+  <div class="logo"><i></i>SENTINEL</div>
+  <div class="status">
+    <span class="dot" id="dotCam"></span><span id="lblCam">CAM</span>
+    <span class="dot" id="dotAi"></span><span id="lblAi">AI</span>
+    <span id="fps" style="margin-left:6px"></span>
+  </div>
+</header>
+
+<div class="modes" role="group" aria-label="Mode">
+  <button id="mBlind" aria-pressed="true">BLIND ASSIST</button>
+  <button id="mTrek" aria-pressed="false">TREKKING</button>
+</div>
+
+<div id="chips"></div>
+
+<div id="statusBar" aria-hidden="true">
+  <span class="live"><i></i>SCANNING</span>
+  <span id="stObjects">0 objects</span>
+  <span id="stSpoke">listening</span>
+  <span id="stRate">—</span>
+  <span class="pulsebar"><b></b></span>
+</div>
+
+<div id="narration" aria-live="assertive">
+  <div class="k" id="narrK">STANDBY</div>
+  <p id="narrT">Press start. SENTINEL will narrate what is ahead every couple of seconds.</p>
+</div>
+
+<div class="controls">
+  <button class="pill" id="btnRead">
+    <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h16"/></svg>READ TEXT
+  </button>
+  <button class="main-btn" id="btnMain" aria-label="Start">
+    <svg id="icoPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+  </button>
+  <button class="pill" id="btnSet">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15H2.8a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.1V4a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS
+  </button>
+</div>
+
+<div class="sheet" id="sheet">
+  <button class="close" id="sheetClose">CLOSE</button>
+  <h2>Settings</h2>
+  <p class="sub">Everything runs on this device. No video or photo ever leaves the phone.</p>
+
+  <div class="row">
+    <label>Narration speed<small id="rateVal">1.6 seconds between updates</small></label>
+    <input type="range" id="rate" min="10" max="60" value="16">
+  </div>
+  <div class="row">
+    <label>Voice<small>Spoken output for every alert</small></label>
+    <button class="toggle" id="tVoice" aria-pressed="true"><i></i></button>
+  </div>
+  <div class="row">
+    <label>Strictness<small>Strict needs 3 matching frames, fewer wrong calls but slower</small></label>
+    <button class="toggle" id="tStrict" aria-pressed="false"><i></i></button>
+  </div>
+  <div class="row">
+    <label>Short phrases<small>Fewer words, faster to hear. Turn off for full sentences.</small></label>
+    <button class="toggle" id="tShort" aria-pressed="true"><i></i></button>
+  </div>
+  <div class="row">
+    <label>Hazard vibration<small>Buzzes harder when something is close</small></label>
+    <button class="toggle" id="tHaptic" aria-pressed="true"><i></i></button>
+  </div>
+  <div class="row">
+    <label>Draw detection boxes<small>Show what the model sees</small></label>
+    <button class="toggle" id="tBoxes" aria-pressed="true"><i></i></button>
+  </div>
+  <div class="row">
+    <label>Read text automatically<small>OCR runs when the view is still for a moment</small></label>
+    <button class="toggle" id="tAutoOcr" aria-pressed="false"><i></i></button>
+  </div>
+  <div class="row" style="border-top:1px solid var(--line)">
+    <label>Engine<small id="engineNote">Loading detector…</small></label>
+    <span class="chip" id="engineChip">COCO-SSD</span>
+  </div>
+  <div class="row">
+    <label>Compute<small>Auto picks the faster path on this phone</small></label>
+    <select id="delegate" style="background:#151b23;color:#f2f4f7;border:1px solid var(--line);border-radius:10px;padding:9px 12px;font:inherit;font-size:13px">
+      <option value="auto">Auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option>
+    </select>
+  </div>
+  <div class="row">
+    <label>Speed test<small id="speedOut">Measure inference on this device, 10 runs</small></label>
+    <button id="btnSpeed" style="background:var(--go);color:#04120a;font-weight:800;font-size:12px;letter-spacing:.08em;padding:11px 16px;border-radius:12px">RUN</button>
+  </div>
+</div>
+
+<div class="gate" id="gate">
+  <div class="brand">SEN<em>TINEL</em></div>
+  <p>A real-time sight companion. It watches the camera feed, names what is ahead, reads text aloud, and guides your next step.</p>
+  <ul>
+    <li>Obstacle narration every 1–3 seconds</li>
+    <li>Read a book, sign or label out loud</li>
+    <li>Trekking mode for slope and step guidance</li>
+    <li>On-device AI, no uploads, no account</li>
+  </ul>
+  <button class="go" id="gateGo">Enable camera and start</button>
+  <p class="fine">SENTINEL is an assistive aid, not a substitute for a cane, guide dog or human help. It can miss obstacles, especially thin, glass, dark or fast-moving ones. Always keep a primary mobility tool.</p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+/* ============================ state ============================ */
+const S = {
+  mode: 'blind',
+  running: false,
+  voice: true,
+  haptic: true,
+  boxes: true,
+  autoOcr: false,
+  interval: 1600,
+  model: null,
+  mp: null,
+  engine: null,
+  delegate: 'auto',
+  lastDetectAt: 0,
+  lastNarration: 0,
+  lastSpoken: '',
+  lastKey: '',
+  lastKeyAt: 0,
+  shortSpeech: true,
+  strict: false,
+  phraseIdx: 0,
+  history: [],          // recent detection labels, for stability filtering
+  spokenCount: 0,
+  lastSpokeAt: 0,
+  speechEndsAt: 0,      // watchdog: some browsers keep .speaking true forever after cancel()
+  heartbeat: true,
+  detections: [],
+  lastFrameTime: 0,
+  fps: 0,
+  ocrBusy: false,
+  warnCooldownUntil: 0,
+  // performance: detect on a small canvas, never on the full camera frame
+  detW: 320,
+  detectMs: 0,
+  backend: '?',
+  busy: false,
+  slowStreak: 0,
+};
+const $ = id => document.getElementById(id);
+const video = $('cam');
+const overlay = $('overlay');
+const octx = overlay.getContext('2d');
+
+/* ============================ speech ============================ */
+let voiceObj = null;
+function pickVoice(){
+  const vs = speechSynthesis.getVoices();
+  const pref = ['Google UK English Male','Daniel','Google US English','Samantha','Alex'];
+  for (const p of pref){ const v = vs.find(v => v.name.includes(p)); if (v) return v; }
+  return vs.find(v => v.lang.startsWith('en')) || null;
+}
+speechSynthesis.onvoiceschanged = () => { voiceObj = pickVoice(); };
+voiceObj = pickVoice();
+
+/* Speech is the slow part, not the model. Two rules:
+   1. Never cut a sentence short to start a similar one - that reads as stuttering.
+   2. A close obstacle always interrupts, because the user needs it now. */
+function isSpeaking(){
+  // Chrome sometimes leaves .speaking true after cancel(); trust the timer instead.
+  if (S.speechEndsAt && performance.now() > S.speechEndsAt) return false;
+  return speechSynthesis.speaking;
+}
+
+function speak(text, urgent=false){
+  if (!S.voice || !text) return;
+  if (!urgent && isSpeaking()) return;                  // do not cut a sentence for a similar one
+  if (!urgent && text === S.lastSpoken) return;         // identical line: pick a variant instead
+  S.lastSpoken = text;
+  S.spokenCount++;
+  S.lastSpokeAt = performance.now();
+  const rate = urgent ? 1.34 : 1.18;
+  // rough duration: ~13 characters per second at this rate, +300ms of device latency
+  S.speechEndsAt = S.lastSpokeAt + Math.max(900, (text.length / (13 * rate)) * 1000) + 300;
+  try {
+    if (urgent) speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    if (voiceObj) u.voice = voiceObj;
+    u.rate = rate;
+    u.pitch = urgent ? 1.06 : 1.0;
+    u.volume = 1;
+    u.onend = () => { S.speechEndsAt = performance.now(); };
+    speechSynthesis.speak(u);
+  } catch(e){ /* speech unavailable */ }
+}
+
+/* ============================ haptics ============================ */
+function buzz(pattern){ if (S.haptic && navigator.vibrate) navigator.vibrate(pattern); }
+
+/* ============================ camera ============================ */
+async function startCamera(){
+  const constraints = {
+    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    audio: false
+  };
+  const stream = await navigator.mediaDevices.getUserMedia(constraints);
+  video.srcObject = stream;
+  await video.play();
+  $('dotCam').className = 'dot on';
+  $('lblCam').textContent = 'CAM';
+  const fit = () => {
+    overlay.width = video.videoWidth || 1280;
+    overlay.height = video.videoHeight || 720;
+  };
+  video.addEventListener('loadedmetadata', fit, { once: true });
+  fit();
+}
+
+/* ============================ detector ============================ */
+/* MediaPipe ObjectDetector (efficientdet_lite0) runs 3-10x faster than tfjs coco-ssd
+   on phones because it uses the WASM/GPU task runtime instead of a WebGL graph. */
+async function loadMediaPipe(){
+  const mod = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.0/vision_bundle.mjs');
+  const fileset = await mod.FilesetResolver.forVisionTasks(
+    'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.0/wasm');
+  const modelPath = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite';
+  const build = delegate => mod.ObjectDetector.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: modelPath, delegate },
+    runningMode: 'VIDEO',
+    scoreThreshold: 0.5,   // higher bar = fewer wrong announcements
+    maxResults: 6
+  });
+  const order = S.delegate === 'cpu' ? ['CPU','GPU'] : S.delegate === 'gpu' ? ['GPU','CPU'] : ['GPU','CPU'];
+  for (const d of order) {
+    try { return await build(d); } catch (e) { console.warn('delegate ' + d + ' refused', e); }
+  }
+  throw new Error('no usable delegate');
+}
+
+async function loadModel(){
+  // engine order: MediaPipe first, tfjs coco-ssd as the fallback
+  try {
+    S.mp = await loadMediaPipe();
+    S.engine = 'mediapipe';
+    S.backend = 'wasm+gpu';
+    $('dotAi').className = 'dot on';
+    $('lblAi').textContent = 'AI';
+    $('engineNote').textContent = 'efficientdet_lite0 via MediaPipe · fast path';
+    $('engineChip').textContent = 'READY';
+    return true;
+  } catch (e) {
+    console.warn('mediapipe unavailable, falling back to coco-ssd', e);
+  }
+  try {
+    // WebGL is 5-20x faster than the CPU fallback. Force it, fall back only if refused.
+    try {
+      await tf.setBackend('webgl');
+      await tf.ready();
+    } catch (e) {
+      await tf.setBackend('cpu');
+      await tf.ready();
+    }
+    S.backend = tf.getBackend();
+    S.model = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+    // warm-up: first inference compiles shaders and is 10x slower than steady state
+    const warm = document.createElement('canvas');
+    warm.width = S.detW; warm.height = Math.round(S.detW * 0.75);
+    await S.model.detect(warm, 3, 0.4).catch(() => {});
+    $('dotAi').className = 'dot on';
+    $('lblAi').textContent = 'AI';
+    $('engineNote').textContent = `COCO-SSD lite_mobilenet_v2 · ${S.backend} · ${S.detW}px input`;
+    $('engineChip').textContent = 'READY';
+    return true;
+  } catch (e) {
+    $('dotAi').className = 'dot err';
+    $('lblAi').textContent = 'AI ERR';
+    $('engineNote').textContent = 'Detector failed to load: ' + e.message;
+    $('engineChip').textContent = 'FAILED';
+    return false;
+  }
+}
+
+/* distance from bounding box height relative to frame height */
+function distanceOf(boxH, frameH){
+  const r = boxH / frameH;
+  if (r > 0.62) return { label: 'right in front of you', level: 'danger', meters: 0.8 };
+  if (r > 0.40) return { label: 'about two steps ahead', level: 'warn', meters: 1.5 };
+  if (r > 0.24) return { label: 'a few steps ahead', level: 'info', meters: 3 };
+  return { label: 'further ahead', level: 'far', meters: 6 };
+}
+function sideOf(cx, w){
+  const third = w / 3;
+  if (cx < third) return 'on your left';
+  if (cx > third * 2) return 'on your right';
+  return 'straight ahead';
+}
+const PRETTY = {
+  person:'a person', bicycle:'a cycle', car:'a car', motorcycle:'a motorcycle', bus:'a bus',
+  truck:'a truck', 'traffic light':'a traffic light', bench:'a bench', chair:'a chair',
+  'dining table':'a table', 'potted plant':'a plant', dog:'a dog', cat:'a cat', backpack:'a bag',
+  handbag:'a bag', suitcase:'a suitcase', bottle:'a bottle', cup:'a cup', book:'a book',
+  laptop:'a laptop', 'cell phone':'a phone', tv:'a screen', umbrella:'an umbrella',
+  'stop sign':'a stop sign', stairs:'steps', door:'a door'
+};
+const pretty = n => PRETTY[n] || ('a ' + n.replace(/_/g,' '));
+
+/* ============================ narration ============================ */
+function buildBlindNarration(dets, W, H){
+  if (!dets.length) return { text: 'Path clear.', level: 'info', key:'clear', short: 'Path clear.' };
+  const scored = dets.map(d => {
+    const [x, y, w, h] = d.bbox;
+    const dist = distanceOf(h, H);
+    const cx = x + w / 2;
+    const side = sideOf(cx, W);
+    const inPath = cx > W * 0.28 && cx < W * 0.72;
+    const score = (inPath ? 2 : 0) + (1 - Math.min(h / H, 1)) * -1 + (h / H) * 2;
+    return { ...d, dist, side, inPath, score, label: pretty(d.class) };
+  }).sort((a, b) => b.score - a.score);
+
+  const near = scored.filter(s => s.dist.level === 'danger' || s.dist.level === 'warn');
+  const lead = scored[0];
+  const lines = [];
+
+  if (near.length) {
+    const n = near[0];
+    const sidePart = n.side === 'straight ahead' ? '' : ', ' + n.side;
+    const short = `${n.label.charAt(0).toUpperCase() + n.label.slice(1)} ${n.dist.level === 'danger' ? 'right ahead' : n.dist.label}${sidePart}.`;
+    lines.push(`${n.label.charAt(0).toUpperCase() + n.label.slice(1)} ${n.dist.label}, ${n.side}.`);
+    const others = scored.filter(s => s !== n).slice(0, 1)
+      .map(s => `${s.label} ${s.side}`);
+    if (others.length) lines.push('Also ' + others[0] + '.');
+    const level = near.some(n => n.dist.level === 'danger') ? 'danger' : 'warn';
+    return { text: lines.join(' '), level, key: near.map(n=>n.class+n.dist.level).join('|'), short,
+             lead: { label: n.label, side: n.side } };
+  }
+
+  lines.push(`${lead.label.charAt(0).toUpperCase() + lead.label.slice(1)} ${lead.side}, ${lead.dist.label}.`);
+  if (scored.length > 1) lines.push(`Also ${scored[1].label} ${scored[1].side}.`);
+  return { text: lines.join(' '), level: 'info', key: scored.map(s=>s.class).join('|'),
+           lead: { label: lead.label, side: lead.side },
+           short: `${lead.label.charAt(0).toUpperCase() + lead.label.slice(1)} ${lead.side}.` };
+}
+
+function buildTrekNarration(dets, W, H){
+  if (!dets.length) return { text: 'Ground ahead looks even. Keep your current line and pace.', level: 'info', key:'even' };
+  const scored = dets.map(d => {
+    const [x, y, w, h] = d.bbox;
+    const bottom = y + h;
+    const lower = bottom > H * 0.62;      // object occupies the ground plane
+    const huge = h / H > 0.55;
+    const cx = x + w / 2;
+    const side = sideOf(cx, W);
+    return { ...d, lower, huge, side, label: pretty(d.class), fill: h / H };
+  });
+  const blocking = scored.filter(s => s.lower && s.fill > 0.28).sort((a,b) => b.fill - a.fill);
+  if (blocking.length) {
+    const b = blocking[0];
+    const sideHint = b.side === 'straight ahead' ? 'Step around it, holding your line to the wider side.' :
+                     b.side === 'on your left' ? 'Bear slightly right and step past it.' :
+                     'Bear slightly left and step past it.';
+    return {
+      text: `${b.label.charAt(0).toUpperCase()+b.label.slice(1)} on the trail ${b.side}. ${sideHint}`,
+      short: `${b.label.charAt(0).toUpperCase()+b.label.slice(1)} ${b.side}, ${b.side === 'straight ahead' ? 'step around it' : b.side === 'on your left' ? 'bear right' : 'bear left'}.`,
+      level: b.fill > 0.5 ? 'warn' : 'info', key: b.class + b.side,
+      lead: { label: b.label, side: b.side }
+    };
+  }
+  const far = scored.filter(s => !s.lower).slice(0, 2).map(s => `${s.label} ${s.side}`);
+  return {
+    text: far.length ? `Trail ahead is open. ${far.join(', ')} further up.` : 'Trail ahead is open. Keep your pace steady.',
+    short: far.length ? `Trail open. ${far[0]} up ahead.` : 'Trail open.',
+    level: 'info', key: 'open'
+  };
+}
+
+/* An object has to be seen twice before it is announced. Single-frame false
+   positives are the main reason the app said wrong things. */
+function stabilise(dets){
+  const keyOf = d => `${d.class}|${sideOf(d.bbox[0] + d.bbox[2]/2, overlay.width)}`;
+  const now = new Set(dets.map(keyOf));
+  S.history.push(now);
+  if (S.history.length > 3) S.history.shift();
+  if (S.history.length < 2) return [];                  // no data yet: say nothing rather than guess
+  const need = S.strict ? 3 : 2;                        // strict = 3 of the last 3 frames
+  return dets.filter(d => {
+    const k = keyOf(d);
+    const seen = S.history.filter(h => h.has(k)).length;
+    return seen >= need;
+  });
+}
+
+const CLEAR_LINES = [
+  'Path clear. Keep going.',
+  'Nothing ahead. You can go.',
+  'Still clear, move ahead.',
+  'No obstacle. Keep your pace.',
+  'Clear ahead. Walk on.',
+  'All clear. You can step forward.'
+];
+const LEAD_LINES = [
+  (l, tail) => `${l} ahead${tail}.`,
+  (l, tail) => `${l} in your path${tail}.`,
+  (l, tail) => `${l} still ahead${tail}.`,
+  (l, tail) => `${l} coming up${tail}.`
+];
+const DANGER_LINES = [
+  (l, tail) => `Stop. ${l} right ahead${tail}.`,
+  (l, tail) => `Careful. ${l} close${tail}.`,
+  (l, tail) => `${l} very close${tail}. Stop.`
+];
+
+function bareLabel(l){
+  const t = String(l || 'obstacle').replace(/^(a|an)\s+/i, '');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+function pickVariant(bank, ...args){
+  const line = bank[S.phraseIdx % bank.length];
+  S.phraseIdx++;
+  return typeof line === 'function' ? line(...args) : line;
+}
+
+function renderNarration(n){
+  const box = $('narration');
+  $('narrK').textContent = n.level === 'danger' ? 'STOP · OBSTACLE CLOSE' :
+                           n.level === 'warn' ? 'CAUTION · AHEAD' :
+                           S.mode === 'trek' ? 'TRAIL' : 'AHEAD';
+  $('narrT').textContent = n.text;
+  box.className = 'level-' + n.level;
+  if (n.level === 'danger') buzz([90,50,90,50,140]);
+  else if (n.level === 'warn') buzz(60);
+
+  // Always say something: same scene gets a different sentence with the same meaning,
+  // so the user can hear that the assistant is still alive and watching.
+  let line;
+  const what = n.lead ? bareLabel(n.lead.label) : '';
+  const where = n.lead && n.lead.side !== 'straight ahead' ? n.lead.side : 'straight ahead';
+  const tail = n.lead && n.lead.side !== 'straight ahead' ? ', ' + n.lead.side : '';
+  if (n.level === 'danger' && n.lead) line = pickVariant(DANGER_LINES, what, tail, where);
+  else if (n.lead) line = pickVariant(LEAD_LINES, what, tail, where);
+  else line = pickVariant(CLEAR_LINES);
+
+  S.lastKey = n.key; S.lastKeyAt = performance.now();
+  speak(line, n.level === 'danger');
+  paintStatus();
+}
+
+function renderChips(dets, W, H){
+  const wrap = $('chips');
+  wrap.innerHTML = '';
+  dets.slice(0, 6).forEach(d => {
+    const [x,y,w,h] = d.bbox;
+    const dist = distanceOf(h, H);
+    const el = document.createElement('div');
+    el.className = 'chip';
+    el.innerHTML = `${pretty(d.class)}<span class="m">${dist.meters < 1 ? 'very near' : dist.meters + 'm'}</span>`;
+    wrap.appendChild(el);
+  });
+}
+
+function drawBoxes(dets){
+  octx.clearRect(0,0,overlay.width, overlay.height);
+  if (!S.boxes) return;
+  const W = overlay.width, H = overlay.height;
+  dets.forEach(d => {
+    const [x,y,w,h] = d.bbox;
+    const dist = distanceOf(h, H);
+    const colour = dist.level === 'danger' ? '#ff3b30' : dist.level === 'warn' ? '#ffc233' : '#25d366';
+    octx.strokeStyle = colour; octx.lineWidth = Math.max(3, W/420);
+    octx.strokeRect(x,y,w,h);
+    octx.font = `600 ${Math.max(14, W/58)}px -apple-system,sans-serif`;
+    const label = pretty(d.class);
+    const tw = octx.measureText(label).width;
+    octx.fillStyle = colour;
+    octx.fillRect(x, y - Math.max(22, H/28), tw + 16, Math.max(22, H/28));
+    octx.fillStyle = '#05070a';
+    octx.fillText(label, x + 8, y - Math.max(6, H/90));
+  });
+}
+
+/* ============================ loop ============================ */
+const work = document.createElement('canvas');
+const wctx = work.getContext('2d', { willReadFrequently: false });
+work.width = 320; work.height = 180;
+
+function setDetWidth(px){
+  S.detW = px;
+  work.width = px;
+  work.height = Math.round((px * 9 / 16) / 32) * 32 || 180;
+  const note = $('engineNote');
+  if (note && S.model) note.textContent = `COCO-SSD lite_mobilenet_v2 · ${S.backend} · ${S.detW}px input`;
+}
+
+function scaleDets(dets, sx, sy){
+  return dets.map(d => ({ ...d, bbox: [d.bbox[0]*sx, d.bbox[1]*sy, d.bbox[2]*sx, d.bbox[3]*sy] }));
+}
+
+async function detectOnce(){
+  if (S.busy || !(S.mp || S.model) || video.readyState < 2) return;   // MediaPipe path has no S.model
+  if (performance.now() - S.lastDetectAt < 150) return;                // cap at ~6 Hz, keep the UI smooth
+  S.lastDetectAt = performance.now();
+  S.busy = true;
+  const t0 = performance.now();
+  try {
+    let dets;
+    if (S.mp) {
+      // Feed the downscaled canvas: inference cost scales with input pixels
+      wctx.drawImage(video, 0, 0, work.width, work.height);
+      S.mpTs = Math.max((S.mpTs || 0) + 1, Math.round(t0));
+      const res = S.mp.detectForVideo(work, S.mpTs);
+      const sx = overlay.width / work.width;
+      const sy = overlay.height / work.height;
+      dets = (res.detections || []).map(d => ({
+        class: (d.categories[0].categoryName || 'object').toLowerCase(),
+        score: d.categories[0].score,
+        bbox: [d.boundingBox.originX * sx, d.boundingBox.originY * sy,
+               d.boundingBox.width * sx, d.boundingBox.height * sy]
+      }));
+    } else {
+      // coco-ssd fallback: feed it the downscaled canvas
+      wctx.drawImage(video, 0, 0, work.width, work.height);
+      const raw = await S.model.detect(work, 6, 0.5);
+      const sx = overlay.width / work.width;
+      const sy = overlay.height / work.height;
+      dets = scaleDets(raw, sx, sy);
+    }
+    const stable = stabilise(dets);          // 2-of-3 frame confirmation kills false positives
+    S.detections = stable;
+    drawBoxes(stable);
+    const now = performance.now();
+    if (now - S.lastNarration > S.interval) {
+      const W = overlay.width, H = overlay.height;
+      const n = S.mode === 'trek' ? buildTrekNarration(stable, W, H) : buildBlindNarration(stable, W, H);
+      renderNarration(n);
+      renderChips(stable, W, H);
+      S.lastNarration = now;
+      if (S.autoOcr && !S.ocrBusy) maybeOcr(stable);
+    }
+  } catch (e) {
+    console.warn('detect error', e);
+  } finally {
+    S.detectMs = Math.round(performance.now() - t0);
+    const ms = S.detectMs;
+    $('fps').textContent = ms + 'ms';
+    // adaptive: if the phone is struggling, drop the input resolution instead of freezing
+    if (!S.mp) {
+      if (ms > 900 && S.detW > 224) { S.slowStreak++; if (S.slowStreak >= 3) { setDetWidth(224); S.slowStreak = 0; } }
+      else if (ms < 220 && S.detW < 320) { S.slowStreak++; if (S.slowStreak >= 6) { setDetWidth(320); S.slowStreak = 0; } }
+      else S.slowStreak = 0;
+    }
+    S.busy = false;
+  }
+}
+
+let rafId = null;
+function loop(){
+  if (!S.running) return;
+  if (!document.hidden) detectOnce();
+  rafId = requestAnimationFrame(loop);
+}
+
+/* ============================ OCR agent ============================ */
+let tesseractLoaded = false;
+function loadTesseract(){
+  if (tesseractLoaded) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js';
+    s.onload = () => { tesseractLoaded = true; res(); };
+    s.onerror = () => rej(new Error('OCR engine failed to load'));
+    document.head.appendChild(s);
+  });
+}
+
+async function grabFrame(){
+  const maxW = 1100;                       // OCR accuracy plateaus well before 4K
+  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
+  const scale = Math.min(1, maxW / vw);
+  const c = document.createElement('canvas');
+  c.width = Math.round(vw * scale);
+  c.height = Math.round(vh * scale);
+  const cx = c.getContext('2d');
+  cx.imageSmoothingQuality = 'high';
+  cx.drawImage(video, 0, 0, c.width, c.height);
+  return c;
+}
+
+async function readText(){
+  if (S.ocrBusy) return;
+  S.ocrBusy = true;
+  const btn = $('btnRead');
+  btn.classList.add('busy');
+  $('narrK').textContent = 'READING TEXT';
+  $('narrT').textContent = 'Looking for text. First read takes a few seconds while the OCR engine starts.';
+  try {
+    await loadTesseract();
+    const frame = await grabFrame();
+    const { data } = await Tesseract.recognize(frame, 'eng', { logger: () => {} });
+    const text = (data.text || '').replace(/\s+/g, ' ').trim();
+    if (text.length < 3) {
+      $('narrT').textContent = 'No readable text in view. Hold the page steadier and try again.';
+      speak('I could not find readable text. Hold the page steadier.');
+      buzz([40,40,40]);
+    } else {
+      const trimmed = text.length > 260 ? text.slice(0, 260) + '…' : text;
+      $('narrK').textContent = 'TEXT READ ALOUD';
+      $('narrT').textContent = trimmed;
+      speak(text.length > 600 ? text.slice(0, 600) : text, false);
+    }
+  } catch (e) {
+    $('narrT').textContent = 'Text reading failed: ' + e.message;
+  } finally {
+    S.ocrBusy = false;
+    btn.classList.remove('busy');
+  }
+}
+
+function maybeOcr(dets){
+  const flat = dets.filter(d => ['book','laptop','tv','cell phone'].includes(d.class));
+  if (flat.length) readText();
+}
+
+/* ============================ alive indicator ============================ */
+function paintStatus(){
+  const bar = $('statusBar');
+  if (!bar) return;
+  const live = bar.querySelector('.live');
+  const since = S.lastSpokeAt ? (performance.now() - S.lastSpokeAt) / 1000 : null;
+  if (!S.running) { live.className = 'live idle'; live.innerHTML = '<i></i>PAUSED'; }
+  else if (since !== null && since > 6) { live.className = 'live dead'; live.innerHTML = '<i></i>WORKING'; }
+  else { live.className = 'live'; live.innerHTML = '<i></i>SCANNING'; }
+  $('stObjects').textContent = S.detections.length + (S.detections.length === 1 ? ' object' : ' objects');
+  $('stSpoke').textContent = since === null ? 'listening' : 'spoke ' + Math.round(since) + 's ago';
+  $('stRate').textContent = S.detectMs ? S.detectMs + 'ms' : '—';
+}
+setInterval(() => { if (S.running) paintStatus(); }, 500);
+
+/* watchdog: if nothing has been said for 5s while running, speak anyway.
+   Silence reads as a dead app to someone who cannot see the screen. */
+setInterval(() => {
+  if (!S.running) return;
+  const since = (performance.now() - S.lastSpokeAt) / 1000;
+  if (since > 5 && !isSpeaking()) {
+    speak(pickVariant(CLEAR_LINES));
+    paintStatus();
+  }
+}, 1200);
+
+/* ============================ controls ============================ */
+async function start(){
+  S.running = true;
+  $('btnMain').classList.add('stop');
+  $('icoPlay').outerHTML = '<svg id="icoPlay" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
+  $('narrK').textContent = 'LIVE';
+  $('narrT').textContent = 'Watching ahead…';
+  if (rafId) cancelAnimationFrame(rafId);
+  loop();
+}
+function stop(){
+  S.running = false;
+  $('btnMain').classList.remove('stop');
+  $('btnMain').innerHTML = '<svg id="icoPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+  $('narrK').textContent = 'PAUSED';
+  if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+  speechSynthesis.cancel();
+  paintStatus();
+  octx.clearRect(0,0,overlay.width, overlay.height);
+  $('chips').innerHTML = '';
+}
+function toggleMain(){ S.running ? stop() : start(); }
+
+$('btnMain').onclick = toggleMain;
+$('btnRead').onclick = () => { if (!S.running) start(); readText(); };
+$('btnSet').onclick = () => $('sheet').classList.add('open');
+$('sheetClose').onclick = () => $('sheet').classList.remove('open');
+
+$('mBlind').onclick = () => setMode('blind');
+$('mTrek').onclick = () => setMode('trek');
+function setMode(m){
+  S.mode = m;
+  $('mBlind').setAttribute('aria-pressed', m === 'blind');
+  $('mTrek').setAttribute('aria-pressed', m === 'trek');
+  $('narrK').textContent = m === 'trek' ? 'TREKKING MODE' : 'BLIND ASSIST MODE';
+  $('narrT').textContent = m === 'trek'
+    ? 'Point the camera at the trail. I will call the ground, the step and what to step around.'
+    : 'Point the camera forward. I will say what is ahead and how far.';
+  speak(m === 'trek' ? 'Trekking mode on.' : 'Blind assist on.');
+}
+
+$('rate').oninput = e => {
+  S.interval = Number(e.target.value) * 100;
+  $('rateVal').textContent = (Number(e.target.value)/10).toFixed(1) + ' seconds between updates';
+};
+$('tVoice').onclick = e => { S.voice = !S.voice; e.currentTarget.setAttribute('aria-pressed', S.voice); if(!S.voice) speechSynthesis.cancel(); };
+$('tStrict').onclick = e => {
+  S.strict = !S.strict;
+  e.currentTarget.setAttribute('aria-pressed', S.strict);
+  if (S.strict) { S.interval = Math.max(S.interval, 2000); }
+  $('engineNote').textContent = S.strict ? 'strict: 3-frame confirmation' : 'balanced: 2-frame confirmation';
+};
+$('tShort').onclick = e => {
+  S.shortSpeech = !S.shortSpeech;
+  e.currentTarget.setAttribute('aria-pressed', S.shortSpeech);
+};
+$('tHaptic').onclick = e => { S.haptic = !S.haptic; e.currentTarget.setAttribute('aria-pressed', S.haptic); };
+$('tBoxes').onclick = e => { S.boxes = !S.boxes; e.currentTarget.setAttribute('aria-pressed', S.boxes); };
+$('delegate').onchange = async e => {
+  S.delegate = e.target.value;
+  $('engineChip').textContent = 'RELOADING';
+  S.mp = null; S.model = null;
+  await loadModel();
+};
+
+$('btnSpeed').onclick = async () => {
+  const out = $('speedOut');
+  if (!(S.mp || S.model)) { out.textContent = 'Engine not ready yet.'; return; }
+  out.textContent = 'Running 10 inferences…';
+  const t = [];
+  for (let i = 0; i < 10; i++) {
+    wctx.drawImage(video, 0, 0, work.width, work.height);
+    const t0 = performance.now();
+    try {
+      if (S.mp) { S.mpTs = Math.max((S.mpTs||0)+1, Math.round(t0)); S.mp.detectForVideo(work, S.mpTs); }
+      else { await S.model.detect(work, 6, 0.5); }
+    } catch (err) { out.textContent = 'Test failed: ' + err.message; return; }
+    t.push(performance.now() - t0);
+  }
+  t.sort((a, b) => a - b);
+  const med = Math.round(t[5]);
+  const fps = (1000 / med).toFixed(1);
+  out.textContent = `median ${med} ms · ${fps} fps · ${S.engine || 'coco-ssd'} · ${work.width}px`;
+};
+
+$('tAutoOcr').onclick = e => { S.autoOcr = !S.autoOcr; e.currentTarget.setAttribute('aria-pressed', S.autoOcr); };
+
+/* ============================ boot ============================ */
+$('gateGo').onclick = async () => {
+  try {
+    await startCamera();
+  } catch (e) {
+    $('gate').querySelector('p').textContent =
+      'Camera permission was refused. Enable camera access for this page in your browser settings, then reload.';
+    return;
+  }
+  $('gate').classList.add('hidden');
+  setMode('blind');
+  await loadModel();
+  start();
+  // idle preload: the OCR engine is ~15 MB, fetching it now avoids a stall on first use
+  setTimeout(() => { loadTesseract().catch(() => {}); }, 2500);
+};
+
+window.__sentinel = { S, start, stop, readText, setMode, buildBlindNarration, buildTrekNarration, distanceOf, sideOf, pretty, detectOnce, setDetWidth, scaleDets, stabilise, renderNarration, paintStatus, speak };
+</script>
+</body>
+</html>

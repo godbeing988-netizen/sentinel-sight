@@ -1,0 +1,1852 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#05070a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>SENTINEL — Real-time sight assistant</title>
+<meta name="author" content="Bhuban Kumar Pradhan">
+<meta name="creator" content="Bhuban Kumar Pradhan">
+
+<meta name="description" content="SENTINEL narrates obstacles, reads text aloud and guides steps in real time using on-device AI. Two modes: blind assistance and trekking guidance.">
+<style>
+  :root{
+    --ink:#05070a; --panel:#0b1016; --line:rgba(255,255,255,.10);
+    --text:#f2f4f7; --dim:#96a0ad;
+    --go:#25d366; --warn:#ffc233; --danger:#ff3b30; --info:#4da3ff;
+    --pad: max(14px, env(safe-area-inset-bottom));
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--ink);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden;overscroll-behavior:none}
+  button{font-family:inherit;border:0;background:none;color:inherit;cursor:pointer}
+  #cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000;filter:contrast(1.05) saturate(1.1)}
+  #overlay{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+  .scrim-top{position:fixed;inset:0 0 auto 0;height:26vh;background:linear-gradient(#05070ae6,transparent);pointer-events:none}
+  .scrim-bot{position:fixed;inset:auto 0 0 0;height:46vh;background:linear-gradient(transparent,#05070af2 55%,#05070a);pointer-events:none}
+
+  /* ---------- top bar ---------- */
+  header{position:fixed;top:0;left:0;right:0;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;gap:12px;z-index:20}
+  .logo{font-weight:800;letter-spacing:.22em;font-size:13px}
+  .logo i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--go);margin-right:8px;
+    box-shadow:0 0 12px var(--go);animation:pulse 1.6s infinite}
+  @keyframes pulse{50%{opacity:.35;transform:scale(.8)}}
+  .status{margin-left:auto;display:flex;gap:8px;align-items:center;font-size:11px;letter-spacing:.08em;color:var(--dim)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}
+  .dot.on{background:var(--go);box-shadow:0 0 10px var(--go)}
+  .dot.warn{background:var(--warn)}
+  .dot.err{background:var(--danger)}
+
+  /* ---------- mode switch ---------- */
+  .modes{position:fixed;top:calc(52px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+    display:flex;gap:6px;padding:5px;border-radius:999px;background:#0b1016d9;border:1px solid var(--line);
+    backdrop-filter:blur(14px);z-index:20}
+  .modes button{padding:9px 18px;border-radius:999px;font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--dim)}
+  .modes button[aria-pressed="true"]{background:#fff;color:#05070a}
+
+  /* ---------- narration ---------- */
+  #narration{position:fixed;left:16px;right:16px;bottom:calc(190px + var(--pad));z-index:18;
+    background:#0b1016e6;border:1px solid var(--line);border-left:3px solid var(--info);border-radius:14px;
+    padding:14px 16px;backdrop-filter:blur(16px);min-height:76px;display:flex;flex-direction:column;gap:6px}
+  #narration .k{font-size:10px;letter-spacing:.18em;color:var(--dim);text-transform:uppercase}
+  #narration p{margin:0;font-size:15px;line-height:1.42;font-weight:520}
+  #narration.level-warn{border-left-color:var(--warn)}
+  #narration.level-danger{border-left-color:var(--danger);background:#2a0f0de6}
+
+  /* ---------- detected chips ---------- */
+  #statusBar{position:fixed;left:12px;bottom:calc(300px + var(--pad));z-index:19;display:flex;align-items:center;gap:10px;
+    padding:7px 12px;border-radius:999px;background:#0b1016d9;border:1px solid var(--line);backdrop-filter:blur(12px);
+    font-size:10.5px;letter-spacing:.06em;color:var(--dim);font-weight:650;text-transform:uppercase;max-width:calc(100% - 24px)}
+  #statusBar .live{display:flex;align-items:center;gap:6px;color:var(--go)}
+  #statusBar .live i{width:7px;height:7px;border-radius:50%;background:var(--go);box-shadow:0 0 10px var(--go);animation:pulse 1.4s infinite}
+  #statusBar .live.idle{color:var(--warn)} #statusBar .live.idle i{background:var(--warn);box-shadow:0 0 10px var(--warn);animation:none}
+  #statusBar .live.dead{color:var(--danger)} #statusBar .live.dead i{background:var(--danger);animation:none}
+  #statusBar .pulsebar{width:44px;height:3px;border-radius:2px;background:#1d2530;overflow:hidden;display:inline-block}
+  #statusBar .pulsebar b{display:block;height:100%;width:38%;background:var(--go);border-radius:2px;animation:slide 1.5s linear infinite}
+  @keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+  #chips{position:fixed;left:0;right:0;bottom:calc(276px + var(--pad));z-index:17;display:flex;gap:8px;padding:0 16px;overflow-x:auto;scrollbar-width:none}
+  #chips::-webkit-scrollbar{display:none}
+  .chip{flex:0 0 auto;padding:7px 12px;border-radius:999px;font-size:11px;font-weight:650;letter-spacing:.03em;
+    background:#0b1016cc;border:1px solid var(--line);color:var(--text);backdrop-filter:blur(10px);white-space:nowrap}
+  .chip .m{color:var(--dim);margin-left:6px;font-weight:500}
+
+  /* ---------- controls ---------- */
+  .controls{position:fixed;left:0;right:0;bottom:0;padding:0 12px var(--pad);z-index:20;
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto minmax(0,1fr);
+    align-items:end;justify-items:stretch;gap:8px}
+  .pill{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+    padding:12px 6px;border-radius:16px;min-width:0;width:100%;
+    background:#0b1016d9;border:1px solid var(--line);backdrop-filter:blur(14px);
+    font-size:9.5px;line-height:1.15;letter-spacing:.06em;text-align:center;
+    color:var(--dim);font-weight:700;text-transform:uppercase;min-height:72px}
+  .pill svg{width:22px;height:22px;stroke:var(--text);fill:none;stroke-width:1.8}
+  .pill:active{transform:scale(.97)}
+  .pill.busy{border-color:var(--info);color:var(--info)}
+  .main-btn{width:78px;height:78px;flex:none;border-radius:50%;background:var(--go);color:#04120a;display:grid;place-items:center;
+    box-shadow:0 10px 40px #25d36655,0 0 0 6px #25d36622;transition:.18s}
+  .main-btn:active{transform:scale(.94)}
+  .main-btn svg{width:34px;height:34px;stroke:#04120a;fill:currentColor;stroke-width:0}
+  .main-btn.stop{background:var(--danger);box-shadow:0 10px 40px #ff3b3055,0 0 0 6px #ff3b3022}
+  .main-btn.stop svg{stroke:#fff;fill:none;stroke-width:2.4}
+
+  @media (max-width:380px){
+    .controls{gap:6px;padding:0 9px var(--pad)}
+    .pill{font-size:8.8px;letter-spacing:.03em;padding:10px 4px;min-height:68px}
+    .main-btn{width:70px;height:70px}
+    .main-btn svg{width:30px;height:30px}
+  }
+  /* ---------- settings sheet ---------- */
+  .sheet{position:fixed;inset:auto 0 0 0;z-index:40;background:var(--panel);border:1px solid var(--line);
+    border-radius:22px 22px 0 0;padding:22px 20px calc(24px + var(--pad));transform:translateY(110%);
+    transition:transform .32s cubic-bezier(.22,1,.36,1);max-height:86vh;overflow:auto}
+  .sheet.open{transform:none}
+  .sheet h2{margin:0 0 4px;font-size:17px;letter-spacing:-.01em}
+  .sheet .sub{color:var(--dim);font-size:13px;margin:0 0 18px;line-height:1.5}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 0;border-top:1px solid var(--line)}
+  .row:first-of-type{border-top:0}
+  .row label{font-size:14px;font-weight:600}
+  .row small{display:block;color:var(--dim);font-size:12px;font-weight:400;margin-top:3px;line-height:1.4}
+  input[type=range]{width:130px;accent-color:var(--go)}
+  .toggle{width:50px;height:30px;border-radius:999px;background:#20272f;position:relative;transition:.2s}
+  .toggle[aria-pressed="true"]{background:var(--go)}
+  .toggle i{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:.2s}
+  .toggle[aria-pressed="true"] i{left:23px}
+  .close{position:absolute;top:14px;right:16px;font-size:13px;color:var(--dim);letter-spacing:.1em}
+
+  /* ---------- onboarding / permissions ---------- */
+  .gate{position:fixed;inset:0;z-index:60;background:radial-gradient(900px 500px at 50% 0%,#0e1620,#05070a 70%);
+    display:flex;flex-direction:column;justify-content:center;padding:26px;gap:18px}
+  .gate .brand{font-size:34px;font-weight:800;letter-spacing:-.02em;line-height:1}
+  .gate .brand em{font-style:normal;color:var(--go)}
+  .gate p{color:#b9c2cd;font-size:15px;line-height:1.55;margin:0;max-width:38ch}
+  .gate ul{margin:0;padding-left:18px;color:#b9c2cd;font-size:14px;line-height:1.7}
+  .gate .go{background:var(--go);color:#04120a;font-weight:800;letter-spacing:.04em;padding:17px;border-radius:16px;
+    font-size:15px;text-align:center;box-shadow:0 12px 40px #25d36644}
+  .gate .fine{color:#6d7784;font-size:11.5px;line-height:1.5}
+  .hidden{display:none !important}
+  
+/* touch targets: 44px minimum for anything tappable in the sheet */
+.sheet .toggle{height:34px;width:56px;padding:0;position:relative}
+.sheet .toggle::before{content:"";position:absolute;inset:-5px -2px}
+.sheet .toggle i{width:26px;height:26px;top:4px}
+.sheet .toggle[aria-pressed="true"] i{left:26px}
+.sheet .close{min-height:44px;display:inline-flex;align-items:center;padding:0 6px}
+.row{padding:17px 0}
+.row label{display:block;min-height:24px;cursor:pointer}
+input[type=range]{height:28px}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+
+/* ================= v10 POLISH LAYER ================= */
+:root{
+  --ink:#06070a; --panel:#0c0f15; --panel-2:#10141c;
+  --line:rgba(255,255,255,.075); --line-2:rgba(255,255,255,.12);
+  --text:#f4f6fa; --dim:#8f9aab; --dim-2:#6b7686;
+  --go:#2ee06f; --warn:#ffc53d; --danger:#ff4d4f; --info:#5aa2ff;
+  --s1:6px; --s2:10px; --s3:14px; --s4:18px; --s5:24px; --s6:32px;
+  --r-sm:12px; --r-md:16px; --r-lg:20px; --r-pill:999px;
+  --sh-1:0 1px 0 rgba(255,255,255,.04) inset, 0 6px 18px rgba(0,0,0,.35);
+  --sh-2:0 1px 0 rgba(255,255,255,.05) inset, 0 14px 40px rgba(0,0,0,.5);
+  --glow-go:0 10px 34px rgba(46,224,111,.28), 0 0 0 6px rgba(46,224,111,.10);
+  --pad: max(16px, env(safe-area-inset-bottom));
+  --ease:cubic-bezier(.22,1,.36,1);
+}
+html,body{background:var(--ink);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
+  font-feature-settings:"tnum" 1;letter-spacing:-.006em}
+button:focus-visible,a:focus-visible,input:focus-visible,[tabindex]:focus-visible{
+  outline:2px solid var(--info);outline-offset:3px;border-radius:10px}
+header{padding:calc(12px + env(safe-area-inset-top)) var(--s4) var(--s2);gap:var(--s2)}
+.logo{font-size:12.5px;letter-spacing:.26em;font-weight:800;display:flex;align-items:center;gap:9px}
+.logo i{margin:0;box-shadow:0 0 0 3px rgba(46,224,111,.14),0 0 14px rgba(46,224,111,.85)}
+.status{font-size:10.5px;letter-spacing:.12em;color:var(--dim);font-weight:650;text-transform:uppercase}
+.dot{width:6px;height:6px}
+.modes{top:calc(54px + env(safe-area-inset-top));gap:4px;padding:4px;border-radius:var(--r-pill);
+  background:rgba(12,15,21,.82);border:1px solid var(--line);box-shadow:var(--sh-1);
+  backdrop-filter:blur(18px) saturate(1.2)}
+.modes button{min-height:38px;padding:0 20px;font-size:11.5px;font-weight:750;letter-spacing:.09em;color:var(--dim);
+  border-radius:var(--r-pill);transition:color .18s var(--ease),background .18s var(--ease),box-shadow .18s var(--ease)}
+.modes button[aria-pressed="true"]{background:rgba(46,224,111,.16);color:#d6ffe6;
+  box-shadow:0 0 0 1px rgba(46,224,111,.45) inset,0 0 18px rgba(46,224,111,.18)}
+#narration{left:var(--s4);right:var(--s4);bottom:calc(196px + var(--pad));z-index:18;
+  padding:15px 17px 16px;border-radius:var(--r-lg);border:1px solid var(--line);border-left:0;
+  background:linear-gradient(180deg,rgba(16,20,28,.94),rgba(10,13,19,.96));box-shadow:var(--sh-2);
+  backdrop-filter:blur(22px) saturate(1.15);min-height:78px;overflow:hidden;position:relative}
+#narration::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--info);
+  box-shadow:0 0 18px rgba(90,162,255,.7)}
+#narration .k{font-size:9.5px;letter-spacing:.22em;color:var(--dim);font-weight:700}
+#narration p{font-size:16px;line-height:1.44;font-weight:520;letter-spacing:-.01em}
+#narration.level-warn::before{background:var(--warn);box-shadow:0 0 18px rgba(255,197,61,.75)}
+#narration.level-danger{border-color:rgba(255,77,79,.32);
+  background:linear-gradient(180deg,rgba(38,14,15,.96),rgba(20,8,9,.97))}
+#narration.level-danger::before{background:var(--danger);box-shadow:0 0 22px rgba(255,77,79,.9);animation:barPulse 1.1s infinite}
+@keyframes barPulse{50%{opacity:.45}}
+#statusBar{left:var(--s3);bottom:calc(306px + var(--pad));gap:9px;padding:8px 13px;border-radius:var(--r-pill);
+  background:rgba(12,15,21,.86);border:1px solid var(--line);box-shadow:var(--sh-1);
+  font-size:10px;letter-spacing:.1em;font-weight:700;backdrop-filter:blur(16px)}
+#statusBar .pulsebar{width:40px;height:2.5px;background:rgba(255,255,255,.10)}
+#chips{bottom:calc(282px + var(--pad));gap:7px;padding:0 var(--s4)}
+.chip{padding:8px 13px;border-radius:var(--r-pill);font-size:11.5px;font-weight:650;letter-spacing:0;
+  background:rgba(12,15,21,.84);border:1px solid var(--line);box-shadow:var(--sh-1);backdrop-filter:blur(14px)}
+.chip .m{font-size:10.5px;letter-spacing:.04em;color:var(--dim)}
+.controls{padding:0 var(--s4) var(--pad);gap:var(--s2);align-items:end}
+.pill{min-height:76px;padding:12px 6px;border-radius:var(--r-lg);gap:7px;
+  background:linear-gradient(180deg,rgba(18,22,30,.92),rgba(11,14,20,.94));
+  border:1px solid var(--line);box-shadow:var(--sh-1);backdrop-filter:blur(18px) saturate(1.1);
+  font-size:9.5px;font-weight:750;letter-spacing:.09em;line-height:1.15;color:var(--dim);
+  transition:transform .14s var(--ease),border-color .18s var(--ease),color .18s var(--ease)}
+.pill svg{width:22px;height:22px;stroke:currentColor;stroke-width:1.7;opacity:.95}
+.pill:active{transform:scale(.965);border-color:var(--line-2)}
+.pill.busy{color:var(--info);border-color:rgba(90,162,255,.45)}
+.main-btn{position:relative;width:80px;height:80px;background:linear-gradient(180deg,#34e879,#22cf62);color:#04160b;
+  box-shadow:var(--glow-go);transition:transform .14s var(--ease),box-shadow .2s var(--ease)}
+.main-btn::after{content:"";position:absolute;inset:-9px;border-radius:50%;
+  border:1px solid rgba(46,224,111,.22);pointer-events:none}
+.main-btn svg{width:32px;height:32px}
+.main-btn:active{transform:scale(.945)}
+.main-btn.stop{background:linear-gradient(180deg,#ff5c5e,#e5373a);
+  box-shadow:0 10px 34px rgba(255,77,79,.35),0 0 0 6px rgba(255,77,79,.12)}
+.main-btn.stop::after{border-color:rgba(255,77,79,.3)}
+@media (max-width:380px){
+  .controls{gap:7px;padding:0 11px var(--pad)}
+  .pill{font-size:8.6px;letter-spacing:.04em;min-height:70px;padding:10px 4px;border-radius:16px}
+  .pill svg{width:20px;height:20px}
+  .main-btn{width:72px;height:72px}.main-btn svg{width:29px;height:29px}
+}
+.sheet{position:fixed;background:linear-gradient(180deg,#0e121a,#0a0d13);border:1px solid var(--line-2);border-bottom:0;
+  border-radius:26px 26px 0 0;padding:26px var(--s4) calc(26px + var(--pad));box-shadow:0 -24px 60px rgba(0,0,0,.6)}
+.sheet::before{content:"";position:absolute;top:9px;left:50%;transform:translateX(-50%);width:38px;height:4px;
+  border-radius:99px;background:rgba(255,255,255,.18)}
+.sheet h2{font-size:19px;font-weight:750;letter-spacing:-.02em;margin-bottom:6px}
+.sheet .sub{font-size:13px;line-height:1.55;margin-bottom:20px}
+.row{padding:16px 0;border-top:1px solid var(--line);gap:16px}
+.row label{font-size:14.5px;font-weight:620}
+.row small{font-size:12px;margin-top:4px;color:var(--dim-2)}
+.toggle{width:52px;height:31px;background:rgba(255,255,255,.10);box-shadow:0 0 0 1px var(--line) inset}
+.toggle[aria-pressed="true"]{background:var(--go);box-shadow:0 0 18px rgba(46,224,111,.45)}
+.close{top:16px;right:var(--s4);font-size:12px;font-weight:700;letter-spacing:.14em;min-height:34px;padding:0 4px}
+.gate{background:radial-gradient(1000px 560px at 50% -10%,#101a26 0%,#06070a 62%);padding:28px}
+.gate .brand{font-size:38px;letter-spacing:-.03em;font-weight:800}
+.gate p{color:#aab4c2;font-size:15px;line-height:1.6}
+.gate ul{color:#aab4c2;font-size:14px;line-height:1.75;padding-left:20px}
+.gate .go{background:linear-gradient(180deg,#34e879,#22cf62);color:#04160b;border-radius:18px;font-size:15.5px;
+  font-weight:750;letter-spacing:.01em;padding:18px;box-shadow:var(--glow-go)}
+.gate .fine{color:var(--dim-2);font-size:11.5px}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+
+</style>
+
+<style>
+/* ---------- TREKKING HUD ---------- */
+#trekHud{
+  --hud-ink:#eaf2ee; --hud-dim:#8fa39b; --hud-line:rgba(234,242,238,.22);
+  --hud-ok:#35e0a1; --hud-warn:#ffc44d; --hud-bad:#ff6b5a; --hud-glass:rgba(8,14,12,.42);
+  position:fixed; inset:0; z-index:6; display:none; pointer-events:none;
+  font-family:ui-monospace,'SF Mono',Consolas,monospace; color:var(--hud-ink);
+}
+#trekHud.on{display:block}
+.hud-step{
+  position:absolute; left:50%; transform:translateX(-50%); bottom:calc(112px + env(safe-area-inset-bottom));
+  width:min(92%,340px); display:flex; align-items:center; gap:12px;
+  padding:10px 12px; border:1px solid var(--hud-line); border-radius:12px;
+  background:rgba(8,12,11,.62); backdrop-filter:blur(6px);
+}
+.hud-step .lane-map{position:relative; display:grid; grid-template-columns:repeat(3,1fr); gap:4px; width:96px; height:44px}
+.hud-step .lane{border:1px solid rgba(234,242,238,.14); border-radius:6px; background:rgba(234,242,238,.04)}
+.hud-step .lane[data-state="blocked"]{border-color:rgba(255,107,90,.75); background:rgba(255,107,90,.16)}
+.hud-step .lane[data-state="clear"]{border-color:rgba(53,224,161,.55); background:rgba(53,224,161,.10)}
+.hud-step .lane[data-state="chosen"]{border-color:#35e0a1; background:rgba(53,224,161,.26); box-shadow:0 0 0 1px rgba(53,224,161,.5) inset}
+.hud-step .pick{
+  position:absolute; left:0; bottom:-9px; width:0; height:0;
+  border-left:7px solid transparent; border-right:7px solid transparent;
+  border-bottom:8px solid #35e0a1; transform:translateX(-50%);
+  transition:left .18s ease;
+}
+.hud-step .step-txt{min-width:0}
+.hud-step .step-txt b{display:block; font:600 15px/1.15 ui-monospace,Menlo,monospace; letter-spacing:.06em; color:var(--hud-ink)}
+.hud-step .step-txt span{display:block; margin-top:3px; font-size:11.5px; line-height:1.2; color:var(--hud-muted)}
+.hud-step[data-lane="left"] .step-txt b{color:#ffd479}
+.hud-step[data-lane="right"] .step-txt b{color:#ffd479}
+.hud-step[data-lane="hold"] .step-txt b{color:#ff6b5a}
+
+.hud-corner{position:absolute;width:34px;height:34px;border:1.5px solid var(--hud-line)}
+.hud-corner.tl{top:76px;left:14px;border-right:0;border-bottom:0}
+.hud-corner.tr{top:76px;right:14px;border-left:0;border-bottom:0}
+.hud-corner.bl{bottom:150px;left:14px;border-right:0;border-top:0}
+.hud-corner.br{bottom:150px;right:14px;border-left:0;border-top:0}
+.hud-top{position:absolute;top:86px;left:56px;right:56px;display:flex;justify-content:space-between;gap:8px}
+.hud-cell{background:var(--hud-glass);border:1px solid var(--hud-line);border-radius:2px;padding:5px 8px;min-width:72px;backdrop-filter:blur(3px)}
+.hud-cell b{display:block;font-size:17px;font-weight:600;letter-spacing:.02em;line-height:1.05}
+.hud-cell span{display:block;font-size:8.5px;letter-spacing:.18em;color:var(--hud-dim);margin-top:3px}
+.hud-reticle{position:absolute;left:50%;top:46%;width:96px;height:96px;margin:-48px 0 0 -48px;border:1px solid var(--hud-line);border-radius:50%}
+.hud-reticle:before,.hud-reticle:after{content:'';position:absolute;background:var(--hud-line)}
+.hud-reticle:before{left:50%;top:-9px;width:1px;height:18px}
+.hud-reticle:after{top:50%;left:-9px;height:1px;width:18px}
+.hud-reticle i{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:var(--hud-ok)}
+.hud-horizon{position:absolute;left:50%;top:46%;width:220px;height:1px;margin-left:-110px;background:linear-gradient(90deg,transparent,var(--hud-line) 18%,var(--hud-line) 82%,transparent);transform-origin:50% 0}
+.hud-horizon:after{content:'';position:absolute;left:50%;top:-30px;width:1px;height:60px;background:var(--hud-line);opacity:.5}
+.hud-slope{position:absolute;left:14px;bottom:196px;width:104px;text-align:center;background:var(--hud-glass);border:1px solid var(--hud-line);border-radius:2px;padding:6px 4px 4px;backdrop-filter:blur(3px)}
+.hud-slope svg{display:block;margin:0 auto}
+.hud-slope b{display:block;font-size:15px;margin-top:2px}
+.hud-slope span{display:block;font-size:8px;letter-spacing:.16em;color:var(--hud-dim);margin-top:2px}
+.hud-rail{position:absolute;right:14px;top:150px;width:132px;display:flex;flex-direction:column;gap:5px}
+.hud-feat{background:var(--hud-glass);border-left:2px solid var(--hud-ok);padding:4px 6px;backdrop-filter:blur(3px)}
+.hud-feat.warn{border-left-color:var(--hud-warn)}
+.hud-feat.bad{border-left-color:var(--hud-bad)}
+.hud-feat b{display:block;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.hud-feat span{display:block;font-size:8.5px;color:var(--hud-dim);margin-top:1px}
+.hud-scan{position:absolute;left:56px;right:56px;bottom:172px}
+.hud-scan .bar{height:2px;background:rgba(234,242,238,.14);overflow:hidden;position:relative}
+.hud-scan .bar b{position:absolute;top:0;bottom:0;width:26%;background:linear-gradient(90deg,transparent,var(--hud-ok),transparent);animation:sweep 2.6s linear infinite}
+@keyframes sweep{from{left:-26%}to{left:100%}}
+.hud-scan p{margin:5px 0 0;font-size:8.5px;letter-spacing:.2em;color:var(--hud-dim);display:flex;justify-content:space-between}
+@media (prefers-reduced-motion:reduce){.hud-scan .bar b{animation:none;width:100%;opacity:.35}}
+</style>
+</head>
+<body>
+
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="overlay"></canvas>
+<div class="scrim-top"></div><div class="scrim-bot"></div>
+
+<header>
+  <div class="logo"><i></i>SENTINEL</div>
+  <div class="status">
+    <span class="dot" id="dotCam"></span><span id="lblCam">CAM</span>
+    <span class="dot" id="dotAi"></span><span id="lblAi">AI</span>
+    <span id="fps" style="margin-left:6px"></span>
+  </div>
+</header>
+
+<div class="modes" role="group" aria-label="Mode">
+  <button id="mBlind" aria-pressed="true">BLIND ASSIST</button>
+  <button id="mTrek" aria-pressed="false">TREKKING</button>
+</div>
+
+
+<div id="trekHud" aria-hidden="true">
+  <div class="hud-corner tl"></div><div class="hud-corner tr"></div>
+  <div class="hud-corner bl"></div><div class="hud-corner br"></div>
+
+  <div class="hud-top">
+    <div class="hud-cell"><b id="hudHead">--</b><span>HEADING</span></div>
+    <div class="hud-cell"><b id="hudAlt">--</b><span>ALTITUDE M</span></div>
+    <div class="hud-cell"><b id="hudPace">--</b><span>STEPS / MIN</span></div>
+    <div class="hud-cell"><b id="hudGrade">--</b><span>GRADE</span></div>
+  </div>
+
+  <div class="hud-reticle"><i></i></div>
+  <div class="hud-horizon" id="hudHorizon"></div>
+
+  <div class="hud-slope">
+    <svg width="88" height="46" viewBox="0 0 88 46">
+      <path d="M6 40 A38 38 0 0 1 82 40" fill="none" stroke="rgba(234,242,238,.18)" stroke-width="3"/>
+      <path id="hudArc" d="M6 40 A38 38 0 0 1 82 40" fill="none" stroke="#35e0a1" stroke-width="3"
+            stroke-linecap="round" stroke-dasharray="119" stroke-dashoffset="119"/>
+      <line id="hudNeedle" x1="44" y1="40" x2="44" y2="14" stroke="#eaf2ee" stroke-width="1.5"/>
+    </svg>
+    <b id="hudSlopeTxt">0.0°</b><span>SLOPE</span>
+  </div>
+
+  <div class="hud-rail" id="hudRail"></div>
+
+  <div class="hud-step" id="hudStep" data-lane="center">
+    <div class="lane-map">
+      <span class="lane" data-l="left"></span>
+      <span class="lane" data-l="center"></span>
+      <span class="lane" data-l="right"></span>
+      <i class="pick" id="hudPick"></i>
+    </div>
+    <div class="step-txt">
+      <b id="hudStepMain">STEP CENTER</b>
+      <span id="hudStepSub">hold your line</span>
+    </div>
+  </div>
+
+  <div class="hud-scan">
+    <div class="bar"><b></b></div>
+    <p><span id="hudScanLbl">TERRAIN SCAN</span><span id="hudScanR">0 FEATURES</span></p>
+  </div>
+</div>
+
+<div id="chips"></div>
+
+<div id="statusBar" aria-hidden="true">
+  <span class="live"><i></i>SCANNING</span>
+  <span id="stObjects">0 objects</span>
+  <span id="stSpoke">listening</span>
+  <span id="stRate">—</span>
+  <span class="pulsebar"><b></b></span>
+</div>
+
+<div id="narration" aria-live="assertive">
+  <div class="k" id="narrK">STANDBY</div>
+  <p id="narrT">Press start. SENTINEL will narrate what is ahead every couple of seconds.</p>
+</div>
+
+
+<div id="credit" role="contentinfo">
+  <span>Made by <a href="https://autobiographyofbhuban.surge.sh" target="_blank" rel="noopener">Bhuban Kumar Pradhan</a></span>
+  <span class="csep">·</span>
+  <span>BCI Smart Glass</span>
+</div>
+<style>
+#credit{position:fixed;left:0;right:0;bottom:calc(104px + env(safe-area-inset-bottom));z-index:19;
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;
+  margin:0;padding:5px 12px;max-width:100%;
+  font-size:9.5px;letter-spacing:.03em;text-transform:uppercase;color:#8b95b3;text-align:center;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  background:linear-gradient(180deg,rgba(4,6,8,0),rgba(4,6,8,.55));pointer-events:auto}
+body.trek #credit{display:none}
+#credit a{color:#cfe0ff;text-decoration:none;border-bottom:1px solid rgba(207,224,255,.32);padding-bottom:1px}
+#credit a:focus-visible{outline:2px solid #7aa2ff;outline-offset:3px;border-radius:3px}
+#credit .csep{opacity:.45}
+@media (max-width:420px){#credit{font-size:10px;letter-spacing:.04em;gap:5px}}
+</style>
+
+<div class="controls">
+  <button class="pill" id="btnAsk" aria-label="Ask the AI counselor">
+    <svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>AI COUNSEL
+  </button>
+  <button class="pill" id="btnRead">
+    <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h16"/></svg>READ TEXT
+  </button>
+  <button class="main-btn" id="btnMain" aria-label="Start">
+    <svg id="icoPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+  </button>
+  <button class="pill" id="btnSet">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15H2.8a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.1V4a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS
+  </button>
+</div>
+
+<div class="sheet" id="sheet">
+  <button class="close" id="sheetClose">CLOSE</button>
+  <h2>Settings</h2>
+  <p class="sub">Everything runs on this device. No video or photo ever leaves the phone.</p>
+
+  <div class="row">
+    <label>Narration speed<small id="rateVal">1.6 seconds between updates</small></label>
+    <input type="range" id="rate" min="10" max="60" value="16">
+  </div>
+  <div class="row">
+    <label>Voice<small>Spoken output for every alert</small></label>
+    <button class="toggle" id="tVoice" aria-pressed="true"><i></i></button>
+  </div>
+  <div class="row">
+    <label>Strictness<small>Strict needs 3 matching frames, fewer wrong calls but slower</small></label>
+    <button class="toggle" id="tStrict" aria-pressed="false"><i></i></button>
+  </div>
+  <div class="row">
+    <label>Short phrases<small>Fewer words, faster to hear. Turn off for full sentences.</small></label>
+    <button class="toggle" id="tShort" aria-pressed="true"><i></i></button>
+  </div>
+  <div class="row">
+    <label>Hazard vibration<small>Buzzes harder when something is close</small></label>
+    <button class="toggle" id="tHaptic" aria-pressed="true"><i></i></button>
+  </div>
+  <div class="row">
+    <label>Draw detection boxes<small>Show what the model sees</small></label>
+    <button class="toggle" id="tBoxes" aria-pressed="true"><i></i></button>
+  </div>
+  <div class="row">
+    <label>Read text automatically<small>OCR runs when the view is still for a moment</small></label>
+    <button class="toggle" id="tAutoOcr" aria-pressed="false"><i></i></button>
+  </div>
+  <div class="row" style="border-top:1px solid var(--line)">
+    <label>Engine<small id="engineNote">Loading detector…</small></label>
+    <span class="chip" id="engineChip">COCO-SSD</span>
+  </div>
+  <div class="row">
+    <label>Compute<small>Auto picks the faster path on this phone</small></label>
+    <select id="delegate" style="background:#151b23;color:#f2f4f7;border:1px solid var(--line);border-radius:10px;padding:9px 12px;font:inherit;font-size:13px">
+      <option value="auto">Auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option>
+    </select>
+  </div>
+  <div class="row">
+    <label>Speed test<small id="speedOut">Measure inference on this device, 10 runs</small></label>
+    <button id="btnSpeed" style="background:var(--go);color:#04120a;font-weight:800;font-size:12px;letter-spacing:.08em;padding:11px 16px;border-radius:12px">RUN</button>
+  </div>
+</div>
+
+<div class="gate" id="gate">
+  <div class="brand">SEN<em>TINEL</em></div>
+  <p>A real-time sight companion. It watches the camera feed, names what is ahead, reads text aloud, and guides your next step.</p>
+  <ul>
+    <li>Obstacle narration every 1–3 seconds</li>
+    <li>Read a book, sign or label out loud</li>
+    <li>Trekking mode for slope and step guidance</li>
+    <li>On-device AI, no uploads, no account</li>
+  </ul>
+  <button class="go" id="gateGo">Enable camera and start</button>
+  <p class="fine">SENTINEL is an assistive aid, not a substitute for a cane, guide dog or human help. It can miss obstacles, especially thin, glass, dark or fast-moving ones. Always keep a primary mobility tool.</p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+/* ============================ state ============================ */
+const S = {
+  mode: 'blind',
+  running: false,
+  voice: true,
+  haptic: true,
+  boxes: true,
+  autoOcr: false,
+  smartNames: false,   // ImageNet re-naming, experimental
+  interval: 1600,
+  model: null,
+  mp: null,
+  engine: null,
+  delegate: 'auto',
+  lastDetectAt: 0,
+  lastNarration: 0,
+  lastSpoken: '',
+  lastKey: '',
+  lastKeyAt: 0,
+  shortSpeech: true,
+  strict: false,
+  phraseIdx: 0,
+  history: [],          // recent detection labels, for stability filtering
+  spokenCount: 0,
+  lastSpokeAt: 0,
+  speechEndsAt: 0,      // watchdog: some browsers keep .speaking true forever after cancel()
+  heartbeat: true,
+  detections: [],
+  lastFrameTime: 0,
+  fps: 0,
+  ocrBusy: false,
+  warnCooldownUntil: 0,
+  // performance: detect on a small canvas, never on the full camera frame
+  detW: 320,
+  detectMs: 0,
+  backend: '?',
+  busy: false,
+  slowStreak: 0,
+};
+const $ = id => document.getElementById(id);
+const video = $('cam');
+const overlay = $('overlay');
+const octx = overlay.getContext('2d');
+
+/* ============================ speech ============================ */
+let voiceObj = null;
+function pickVoice(){
+  const vs = speechSynthesis.getVoices();
+  const pref = ['Google UK English Male','Daniel','Google US English','Samantha','Alex'];
+  for (const p of pref){ const v = vs.find(v => v.name.includes(p)); if (v) return v; }
+  return vs.find(v => v.lang.startsWith('en')) || null;
+}
+speechSynthesis.onvoiceschanged = () => { voiceObj = pickVoice(); };
+voiceObj = pickVoice();
+
+/* Speech is the slow part, not the model. Two rules:
+   1. Never cut a sentence short to start a similar one - that reads as stuttering.
+   2. A close obstacle always interrupts, because the user needs it now. */
+function isSpeaking(){
+  // Chrome sometimes leaves .speaking true after cancel(); trust the timer instead.
+  if (S.speechEndsAt && performance.now() > S.speechEndsAt) return false;
+  return speechSynthesis.speaking;
+}
+
+function speak(text, urgent=false){
+  if (!S.voice || !text) return;
+  if (!urgent && isSpeaking()) return;                  // do not cut a sentence for a similar one
+  if (!urgent && text === S.lastSpoken) return;         // identical line: pick a variant instead
+  S.lastSpoken = text;
+  S.spokenCount++;
+  S.lastSpokeAt = performance.now();
+  const rate = urgent ? 1.34 : 1.18;
+  // rough duration: ~13 characters per second at this rate, +300ms of device latency
+  S.speechEndsAt = S.lastSpokeAt + Math.max(900, (text.length / (13 * rate)) * 1000) + 300;
+  try {
+    if (urgent) speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    if (voiceObj) u.voice = voiceObj;
+    u.rate = rate;
+    u.pitch = urgent ? 1.06 : 1.0;
+    u.volume = 1;
+    u.onend = () => { S.speechEndsAt = performance.now(); };
+    speechSynthesis.speak(u);
+  } catch(e){ /* speech unavailable */ }
+}
+
+/* ============================ haptics ============================ */
+function buzz(pattern){ if (S.haptic && navigator.vibrate) navigator.vibrate(pattern); }
+
+/* ============================ camera ============================ */
+async function startCamera(){
+  const constraints = {
+    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    audio: false
+  };
+  const stream = await navigator.mediaDevices.getUserMedia(constraints);
+  video.srcObject = stream;
+  await video.play();
+  $('dotCam').className = 'dot on';
+  $('lblCam').textContent = 'CAM';
+  const fit = () => {
+    overlay.width = video.videoWidth || 1280;
+    overlay.height = video.videoHeight || 720;
+  };
+  video.addEventListener('loadedmetadata', fit, { once: true });
+  fit();
+}
+
+/* ============================ detector ============================ */
+/* MediaPipe ObjectDetector (efficientdet_lite0) runs 3-10x faster than tfjs coco-ssd
+   on phones because it uses the WASM/GPU task runtime instead of a WebGL graph. */
+async function loadMediaPipe(){
+  const mod = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.0/vision_bundle.mjs');
+  const fileset = await mod.FilesetResolver.forVisionTasks(
+    'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.0/wasm');
+  const modelPath = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
+  const build = delegate => mod.ObjectDetector.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: modelPath, delegate },
+    runningMode: 'VIDEO',
+    scoreThreshold: 0.28,  // recall first; naming pass cleans up labels
+    maxResults: 10
+  });
+  // CPU first: GPU returned wrong classes (person read as horse) and int8 returned nothing at all
+  const order = S.delegate === 'gpu' ? ['GPU','CPU'] : ['CPU','GPU'];
+  for (const d of order) {
+    try { return await build(d); } catch (e) { console.warn('delegate ' + d + ' refused', e); }
+  }
+  throw new Error('no usable delegate');
+}
+
+async function loadModel(){
+  // engine order: MediaPipe first, tfjs coco-ssd as the fallback
+  try {
+    S.mp = await loadMediaPipe();
+    S.engine = 'mediapipe';
+    S.delegateUsed = S.delegate === 'gpu' ? 'GPU' : 'CPU';
+    S.backend = 'wasm+cpu';
+    $('dotAi').className = 'dot on';
+    $('lblAi').textContent = 'AI';
+    $('engineNote').textContent = 'efficientdet_lite0 float16 · ' + (S.delegate === 'gpu' ? 'GPU' : 'CPU') + ' delegate';
+    $('engineChip').textContent = 'READY';
+    return true;
+  } catch (e) {
+    console.warn('mediapipe unavailable, falling back to coco-ssd', e);
+  }
+  try {
+    // WebGL is 5-20x faster than the CPU fallback. Force it, fall back only if refused.
+    try {
+      await tf.setBackend('webgl');
+      await tf.ready();
+    } catch (e) {
+      await tf.setBackend('cpu');
+      await tf.ready();
+    }
+    S.backend = tf.getBackend();
+    S.model = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+    // warm-up: first inference compiles shaders and is 10x slower than steady state
+    const warm = document.createElement('canvas');
+    warm.width = S.detW; warm.height = Math.round(S.detW * 0.75);
+    await S.model.detect(warm, 3, 0.4).catch(() => {});
+    $('dotAi').className = 'dot on';
+    $('lblAi').textContent = 'AI';
+    $('engineNote').textContent = `COCO-SSD lite_mobilenet_v2 · ${S.backend} · ${S.detW}px input`;
+    $('engineChip').textContent = 'READY';
+    return true;
+  } catch (e) {
+    $('dotAi').className = 'dot err';
+    $('lblAi').textContent = 'AI ERR';
+    $('engineNote').textContent = 'Detector failed to load: ' + e.message;
+    $('engineChip').textContent = 'FAILED';
+    return false;
+  }
+}
+
+/* distance from bounding box height relative to frame height */
+function distanceOf(boxH, frameH){
+  const r = boxH / frameH;
+  if (r > 0.62) return { label: 'right in front of you', level: 'danger', meters: 0.8 };
+  if (r > 0.40) return { label: 'about two steps ahead', level: 'warn', meters: 1.5 };
+  if (r > 0.24) return { label: 'a few steps ahead', level: 'info', meters: 3 };
+  return { label: 'further ahead', level: 'far', meters: 6 };
+}
+function sideOf(cx, w){
+  const third = w / 3;
+  if (cx < third) return 'on your left';
+  if (cx > third * 2) return 'on your right';
+  return 'straight ahead';
+}
+const PRETTY = {
+  person:'a person', bicycle:'a cycle', car:'a car', motorcycle:'a motorcycle', bus:'a bus',
+  truck:'a truck', 'traffic light':'a traffic light', bench:'a bench', chair:'a chair',
+  'dining table':'a table', 'potted plant':'a plant', dog:'a dog', cat:'a cat', backpack:'a bag',
+  handbag:'a bag', suitcase:'a suitcase', bottle:'a bottle', cup:'a cup', book:'a book',
+  laptop:'a laptop', 'cell phone':'a phone', tv:'a screen', umbrella:'an umbrella',
+  'stop sign':'a stop sign', stairs:'steps', door:'a door'
+};
+const pretty = n => PRETTY[n] || ('a ' + n.replace(/_/g,' '));
+
+/* ============================ narration ============================ */
+function buildBlindNarration(dets, W, H){
+  if (!dets.length) return { text: 'Path clear.', level: 'info', key:'clear', short: 'Path clear.' };
+  const scored = dets.map(d => {
+    const [x, y, w, h] = d.bbox;
+    const dist = distanceOf(h, H);
+    const cx = x + w / 2;
+    const side = sideOf(cx, W);
+    const inPath = cx > W * 0.28 && cx < W * 0.72;
+    const score = (inPath ? 2 : 0) + (1 - Math.min(h / H, 1)) * -1 + (h / H) * 2;
+    return { ...d, dist, side, inPath, score, label: pretty(d.class) };
+  }).sort((a, b) => b.score - a.score);
+
+  const near = scored.filter(s => s.dist.level === 'danger' || s.dist.level === 'warn');
+  const lead = scored[0];
+  const lines = [];
+
+  if (near.length) {
+    const n = near[0];
+    const sidePart = n.side === 'straight ahead' ? '' : ', ' + n.side;
+    const short = `${n.label.charAt(0).toUpperCase() + n.label.slice(1)} ${n.dist.level === 'danger' ? 'right ahead' : n.dist.label}${sidePart}.`;
+    lines.push(`${n.label.charAt(0).toUpperCase() + n.label.slice(1)} ${n.dist.label}, ${n.side}.`);
+    const others = scored.filter(s => s !== n).slice(0, 1)
+      .map(s => `${s.label} ${s.side}`);
+    if (others.length) lines.push('Also ' + others[0] + '.');
+    const level = near.some(n => n.dist.level === 'danger') ? 'danger' : 'warn';
+    return { text: lines.join(' '), level, key: near.map(n=>n.class+n.dist.level).join('|'), short,
+             lead: { label: n.label, side: n.side } };
+  }
+
+  lines.push(`${lead.label.charAt(0).toUpperCase() + lead.label.slice(1)} ${lead.side}, ${lead.dist.label}.`);
+  if (scored.length > 1) lines.push(`Also ${scored[1].label} ${scored[1].side}.`);
+  return { text: lines.join(' '), level: 'info', key: scored.map(s=>s.class).join('|'),
+           lead: { label: lead.label, side: lead.side },
+           short: `${lead.label.charAt(0).toUpperCase() + lead.label.slice(1)} ${lead.side}.` };
+}
+
+function buildTrekNarration(dets, W, H){
+  if (!dets.length) return { text: 'Ground ahead looks even. Keep your current line and pace.', level: 'info', key:'even' };
+  const scored = dets.map(d => {
+    const [x, y, w, h] = d.bbox;
+    const bottom = y + h;
+    const lower = bottom > H * 0.62;      // object occupies the ground plane
+    const huge = h / H > 0.55;
+    const cx = x + w / 2;
+    const side = sideOf(cx, W);
+    return { ...d, lower, huge, side, label: pretty(d.class), fill: h / H };
+  });
+  const blocking = scored.filter(s => s.lower && s.fill > 0.28).sort((a,b) => b.fill - a.fill);
+  if (blocking.length) {
+    const b = blocking[0];
+    const sideHint = b.side === 'straight ahead' ? 'Step around it, holding your line to the wider side.' :
+                     b.side === 'on your left' ? 'Bear slightly right and step past it.' :
+                     'Bear slightly left and step past it.';
+    return {
+      text: `${b.label.charAt(0).toUpperCase()+b.label.slice(1)} on the trail ${b.side}. ${sideHint}`,
+      short: `${b.label.charAt(0).toUpperCase()+b.label.slice(1)} ${b.side}, ${b.side === 'straight ahead' ? 'step around it' : b.side === 'on your left' ? 'bear right' : 'bear left'}.`,
+      level: b.fill > 0.5 ? 'warn' : 'info', key: b.class + b.side,
+      lead: { label: b.label, side: b.side }
+    };
+  }
+  const far = scored.filter(s => !s.lower).slice(0, 2).map(s => `${s.label} ${s.side}`);
+  return {
+    text: far.length ? `Trail ahead is open. ${far.join(', ')} further up.` : 'Trail ahead is open. Keep your pace steady.',
+    short: far.length ? `Trail open. ${far[0]} up ahead.` : 'Trail open.',
+    level: 'info', key: 'open'
+  };
+}
+
+/* An object has to be seen twice before it is announced. Single-frame false
+   positives are the main reason the app said wrong things. */
+async function verifyDelegate(det){
+  try {
+    const c = document.createElement('canvas'); c.width = 320; c.height = 320;
+    const x = c.getContext('2d');
+    x.fillStyle = '#e8e8e8'; x.fillRect(0,0,320,320);
+    x.fillStyle = '#2b3a4a'; x.beginPath(); x.ellipse(160,120,46,56,0,0,7); x.fill();
+    x.fillRect(112,176,96,120);
+    const res = det.detect(c);
+    return (res.detections || []).length > 0;
+  } catch (e) { return false; }
+}
+
+/* ---------- second-stage naming ----------
+   efficientdet only knows 80 COCO words, so a drying cloth becomes "toilet".
+   We crop the box and let an ImageNet classifier say what the thing actually is. */
+const VOCAB = {
+  'bath towel':'towel','hand towel':'towel','towel':'towel','dishrag':'cloth','rag':'cloth',
+  'handkerchief':'cloth','jersey, t-shirt':'clothes','T-shirt':'clothes','cardigan':'clothes',
+  'sweatshirt':'clothes','kimono':'clothes','sarong':'clothes','apron':'clothes','sock':'clothes',
+  'jean':'clothes','denim':'clothes','overskirt':'clothes','miniskirt':'clothes','poncho':'clothes',
+  'bucket, pail':'bucket','pail':'bucket','washbasin':'basin','basin':'basin',
+  'plastic bag':'bag','backpack':'bag','knapsack':'bag','satchel':'bag','shopping basket':'basket',
+  'water bottle':'bottle','pop bottle':'bottle','beer bottle':'bottle','jug':'jug','pitcher':'jug',
+  'toilet seat':'toilet','flush toilet':'toilet','wooden spoon':'spoon','ladle':'utensil',
+  'chair':'chair','folding chair':'chair','barber chair':'chair','stool':'stool',
+  'dining table':'table','desk':'table','table lamp':'lamp','rocking chair':'chair',
+  'studio couch':'sofa','sofa':'sofa','park bench':'bench','bench':'bench',
+  'bicycle-built-for-two':'bicycle','mountain bike':'bicycle','bicycle':'bicycle',
+  'motor scooter':'scooter','moped':'scooter','motorcycle':'motorcycle','car wheel':'wheel',
+  'minibus':'bus','school bus':'bus','jeep':'car','limousine':'car','taxi':'car',
+  'refrigerator':'fridge','microwave':'microwave','washing machine':'washing machine',
+  'broom':'broom','mop':'mop','dustbin':'bin','ashcan':'bin','trash can':'bin','wastebin':'bin',
+  'cow':'cow','ox':'cow','water buffalo':'buffalo','goat':'goat','sheep':'sheep',
+  'staircase':'stairs','step':'step','escalator':'stairs','door':'door','windowpane':'window',
+  'electric fan':'fan','ceiling fan':'fan','clock':'clock','wall clock':'clock',
+  'pot':'pot','flowerpot':'pot','frying pan':'pan','kettle':'kettle','teapot':'kettle',
+  'charcoal burner':'stove','stove':'stove','gas stove':'stove',
+  'human face':'person','face':'person','man':'person','woman':'person','boy':'person',
+  'girl':'person','person':'person','groom':'person','bride':'person','child':'child',
+  'notebook':'book','book jacket':'book','comic book':'book','binder':'book','menu':'paper',
+  'envelope':'paper','newspaper':'newspaper','carton':'box','box':'box','crate':'crate',
+  'cart':'cart','wheelbarrow':'cart','shopping cart':'cart','handcart':'cart',
+  'sunglasses':'glasses','sunglass':'glasses','mortar':'bowl','bowl':'bowl','plate':'plate',
+  'cup':'cup','mug':'cup','water jug':'jug','drum':'drum','barrel':'drum'
+};
+function friendlyName(imagenetLabel){
+  if (!imagenetLabel) return null;
+  const raw = imagenetLabel.split(',')[0].trim().toLowerCase();
+  if (VOCAB[raw]) return VOCAB[raw];
+  for (const k of Object.keys(VOCAB)) if (raw.includes(k.toLowerCase())) return VOCAB[k];
+  return null;
+}
+async function loadNamer(){
+  try {
+    const mod = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.0/vision_bundle.mjs');
+    const files = await mod.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.0/wasm');
+    const opts = {
+      baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/image_classifier/efficientnet_lite0/int8/1/efficientnet_lite0.tflite' },
+      runningMode: 'IMAGE', maxResults: 3
+    };
+    try { S.namer = await mod.ImageClassifier.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate: 'GPU' } }); }
+    catch(e){ S.namer = await mod.ImageClassifier.createFromOptions(files, opts); }
+    S.namerReady = true;
+    return true;
+  } catch (e) { S.namerReady = false; return false; }
+}
+function cropCanvas(bbox, pad = 0.12){
+  const c = document.createElement('canvas');
+  const [x, y, w, h] = bbox;
+  const px = w * pad, py = h * pad;
+  const sx = Math.max(0, x - px), sy = Math.max(0, y - py);
+  const sw = Math.min(work.width - sx, w + px * 2), sh = Math.min(work.height - sy, h + py * 2);
+  const scale = work.width / overlay.width;
+  c.width = Math.max(32, Math.round(sw * scale)); c.height = Math.max(32, Math.round(sh * scale));
+  const cx = c.getContext('2d');
+  cx.drawImage(work, sx * scale, sy * scale, c.width, c.height, 0, 0, c.width, c.height);
+  return c;
+}
+function nameDetections(dets){
+  if (!S.namerReady || !dets.length) return dets;
+  return dets.map(d => {
+    try {
+      const res = S.namer.classify(cropCanvas(d.bbox));
+      const cats = res.classifications?.[0]?.categories || [];
+      for (const c of cats) {
+        if ((c.score || 0) < 0.30) continue;
+        const f = friendlyName(c.categoryName);
+        if (f) return { ...d, class: f, renamed: c.categoryName, nameScore: c.score };
+      }
+    } catch (e) {}
+    return d;
+  });
+}
+
+// COCO has no "step / curb / edge" class. A wide, low, flat box is that shape, so
+// describe the shape instead of trusting a wrong label like "toilet".
+function isGroundEdge(d){
+  const [x, y, w, h] = d.bbox;
+  const W = overlay.width || 1, H = overlay.height || 1;
+  return (w / W > 0.42) && ((y + h) / H > 0.70) && (h / H < 0.45);
+}
+
+function stabilise(dets){
+  dets = dets.map(d => isGroundEdge(d) ? { ...d, class: 'step or edge' } : d);
+  const keyOf = d => `${d.class}|${sideOf(d.bbox[0] + d.bbox[2]/2, overlay.width)}`;
+  const now = new Set(dets.map(keyOf));
+  S.history.push(now);
+  if (S.history.length > 3) S.history.shift();
+  if (S.history.length < 2) return [];                  // no data yet: say nothing rather than guess
+  const need = S.strict ? 3 : 2;                        // strict = 3 of the last 3 frames
+  return dets.filter(d => {
+    const k = keyOf(d);
+    const seen = S.history.filter(h => h.has(k)).length;
+    return seen >= need;
+  });
+}
+
+const CLEAR_LINES = [
+  'Path clear. Keep going.',
+  'Nothing ahead. You can go.',
+  'Still clear, move ahead.',
+  'No obstacle. Keep your pace.',
+  'Clear ahead. Walk on.',
+  'All clear. You can step forward.'
+];
+const LEAD_LINES = [
+  (l, tail) => `${l} ahead${tail}.`,
+  (l, tail) => `${l} in your path${tail}.`,
+  (l, tail) => `${l} still ahead${tail}.`,
+  (l, tail) => `${l} coming up${tail}.`
+];
+const DANGER_LINES = [
+  (l, tail) => `Stop. ${l} right ahead${tail}.`,
+  (l, tail) => `Careful. ${l} close${tail}.`,
+  (l, tail) => `${l} very close${tail}. Stop.`
+];
+
+function bareLabel(l){
+  const t = String(l || 'obstacle').replace(/^(a|an)\s+/i, '');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+function pickVariant(bank, ...args){
+  const line = bank[S.phraseIdx % bank.length];
+  S.phraseIdx++;
+  return typeof line === 'function' ? line(...args) : line;
+}
+
+function renderNarration(n){
+  const box = $('narration');
+  $('narrK').textContent = n.level === 'danger' ? 'STOP · OBSTACLE CLOSE' :
+                           n.level === 'warn' ? 'CAUTION · AHEAD' :
+                           S.mode === 'trek' ? 'TRAIL' : 'AHEAD';
+  $('narrT').textContent = n.text;
+  box.className = 'level-' + n.level;
+  if (n.level === 'danger') buzz([90,50,90,50,140]);
+  else if (n.level === 'warn') buzz(60);
+
+  // Always say something: same scene gets a different sentence with the same meaning,
+  // so the user can hear that the assistant is still alive and watching.
+  let line;
+  const what = n.lead ? bareLabel(n.lead.label) : '';
+  const where = n.lead && n.lead.side !== 'straight ahead' ? n.lead.side : 'straight ahead';
+  const tail = n.lead && n.lead.side !== 'straight ahead' ? ', ' + n.lead.side : '';
+  if (n.level === 'danger' && n.lead) line = pickVariant(DANGER_LINES, what, tail, where);
+  else if (n.lead) line = pickVariant(LEAD_LINES, what, tail, where);
+  else line = pickVariant(CLEAR_LINES);
+
+  S.lastKey = n.key; S.lastKeyAt = performance.now();
+  speak(line, n.level === 'danger');
+  paintStatus();
+}
+
+function renderChips(dets, W, H){
+  const wrap = $('chips');
+  wrap.innerHTML = '';
+  dets.slice(0, 6).forEach(d => {
+    const [x,y,w,h] = d.bbox;
+    const dist = distanceOf(h, H);
+    const el = document.createElement('div');
+    el.className = 'chip';
+    el.innerHTML = `${pretty(d.class)}<span class="m">${dist.meters < 1 ? 'very near' : dist.meters + 'm'}</span>`;
+    wrap.appendChild(el);
+  });
+}
+
+function drawBoxes(dets){
+  octx.clearRect(0,0,overlay.width, overlay.height);
+  if (!S.boxes) return;
+  const W = overlay.width, H = overlay.height;
+  dets.forEach(d => {
+    const [x,y,w,h] = d.bbox;
+    const dist = distanceOf(h, H);
+    const colour = dist.level === 'danger' ? '#ff3b30' : dist.level === 'warn' ? '#ffc233' : '#25d366';
+    octx.strokeStyle = colour; octx.lineWidth = Math.max(3, W/420);
+    octx.strokeRect(x,y,w,h);
+    octx.font = `600 ${Math.max(14, W/58)}px -apple-system,sans-serif`;
+    const label = pretty(d.class);
+    const tw = octx.measureText(label).width;
+    octx.fillStyle = colour;
+    octx.fillRect(x, y - Math.max(22, H/28), tw + 16, Math.max(22, H/28));
+    octx.fillStyle = '#05070a';
+    octx.fillText(label, x + 8, y - Math.max(6, H/90));
+  });
+}
+
+/* ============================ loop ============================ */
+const work = document.createElement('canvas');
+const wctx = work.getContext('2d', { willReadFrequently: false });
+work.width = 320; work.height = 180;
+
+function setDetWidth(px){
+  S.detW = px;
+  work.width = px;
+  work.height = Math.round((px * 9 / 16) / 32) * 32 || 180;
+  const note = $('engineNote');
+  if (note && S.model) note.textContent = `COCO-SSD lite_mobilenet_v2 · ${S.backend} · ${S.detW}px input`;
+}
+
+function scaleDets(dets, sx, sy){
+  return dets.map(d => ({ ...d, bbox: [d.bbox[0]*sx, d.bbox[1]*sy, d.bbox[2]*sx, d.bbox[3]*sy] }));
+}
+
+async function detectOnce(){
+  if (S.busy || !(S.mp || S.model) || video.readyState < 2) return;   // MediaPipe path has no S.model
+  if (performance.now() - S.lastDetectAt < 150) return;                // cap at ~6 Hz, keep the UI smooth
+  S.lastDetectAt = performance.now();
+  S.busy = true;
+  const t0 = performance.now();
+  try {
+    let dets;
+    if (S.mp) {
+      // Feed the downscaled canvas: inference cost scales with input pixels
+      wctx.drawImage(video, 0, 0, work.width, work.height);
+      S.mpTs = Math.max((S.mpTs || 0) + 1, Math.round(t0));
+      const res = S.mp.detectForVideo(work, S.mpTs);
+      const sx = overlay.width / work.width;
+      const sy = overlay.height / work.height;
+      dets = (res.detections || []).map(d => ({
+        class: (d.categories[0].categoryName || 'object').toLowerCase(),
+        score: d.categories[0].score,
+        bbox: [d.boundingBox.originX * sx, d.boundingBox.originY * sy,
+               d.boundingBox.width * sx, d.boundingBox.height * sy]
+      }));
+    } else {
+      // coco-ssd fallback: feed it the downscaled canvas
+      wctx.drawImage(video, 0, 0, work.width, work.height);
+      const raw = await S.model.detect(work, 10, 0.34);
+      const sx = overlay.width / work.width;
+      const sy = overlay.height / work.height;
+      dets = scaleDets(raw, sx, sy);
+    }
+    const named = nameDetections(dets);      // ImageNet second stage fixes wrong COCO names
+    const stable = stabilise(named);         // frame confirmation kills one-frame ghosts
+    S.detections = stable;
+    drawBoxes(stable);
+    if (window.__sentinel && window.__sentinel.hudSetOn && window.__sentinel.hud && window.__sentinel.hud.on) {
+      try { paintHudFeatures(stable, overlay.width, overlay.height); } catch (e) {}
+    }
+    const now = performance.now();
+    if (now - S.lastNarration > S.interval) {
+      const W = overlay.width, H = overlay.height;
+      const n = S.mode === 'trek' ? buildTrekNarration(stable, W, H) : buildBlindNarration(stable, W, H);
+      renderNarration(n);
+      renderChips(stable, W, H);
+      S.lastNarration = now;
+      if (S.autoOcr && !S.ocrBusy) maybeOcr(stable);
+    }
+  } catch (e) {
+    console.warn('detect error', e);
+  } finally {
+    S.detectMs = Math.round(performance.now() - t0);
+    const ms = S.detectMs;
+    $('fps').textContent = ms + 'ms';
+    // adaptive: if the phone is struggling, drop the input resolution instead of freezing
+    if (!S.mp) {
+      if (ms > 900 && S.detW > 224) { S.slowStreak++; if (S.slowStreak >= 3) { setDetWidth(224); S.slowStreak = 0; } }
+      else if (ms < 220 && S.detW < 320) { S.slowStreak++; if (S.slowStreak >= 6) { setDetWidth(320); S.slowStreak = 0; } }
+      else S.slowStreak = 0;
+    }
+    S.busy = false;
+  }
+}
+
+let rafId = null;
+function loop(){
+  if (!S.running) return;
+  if (!document.hidden) detectOnce();
+  rafId = requestAnimationFrame(loop);
+}
+
+/* ============================ OCR agent ============================ */
+let tesseractLoaded = false;
+function loadTesseract(){
+  if (tesseractLoaded) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js';
+    s.onload = () => { tesseractLoaded = true; res(); };
+    s.onerror = () => rej(new Error('OCR engine failed to load'));
+    document.head.appendChild(s);
+  });
+}
+
+async function grabFrame(){
+  const maxW = 1100;                       // OCR accuracy plateaus well before 4K
+  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
+  const scale = Math.min(1, maxW / vw);
+  const c = document.createElement('canvas');
+  c.width = Math.round(vw * scale);
+  c.height = Math.round(vh * scale);
+  const cx = c.getContext('2d');
+  cx.imageSmoothingQuality = 'high';
+  cx.drawImage(video, 0, 0, c.width, c.height);
+  return c;
+}
+
+async function readText(){
+  if (S.ocrBusy) return;
+  S.ocrBusy = true;
+  const btn = $('btnRead');
+  btn.classList.add('busy');
+  $('narrK').textContent = 'READING TEXT';
+  $('narrT').textContent = 'Looking for text. First read takes a few seconds while the OCR engine starts.';
+  try {
+    await loadTesseract();
+    const frame = await grabFrame();
+    const { data } = await Tesseract.recognize(frame, 'eng', { logger: () => {} });
+    const text = (data.text || '').replace(/\s+/g, ' ').trim();
+    if (text.length < 3) {
+      $('narrT').textContent = 'No readable text in view. Hold the page steadier and try again.';
+      speak('I could not find readable text. Hold the page steadier.');
+      buzz([40,40,40]);
+    } else {
+      const trimmed = text.length > 260 ? text.slice(0, 260) + '…' : text;
+      $('narrK').textContent = 'TEXT READ ALOUD';
+      $('narrT').textContent = trimmed;
+      speak(text.length > 600 ? text.slice(0, 600) : text, false);
+    }
+  } catch (e) {
+    $('narrT').textContent = 'Text reading failed: ' + e.message;
+  } finally {
+    S.ocrBusy = false;
+    btn.classList.remove('busy');
+  }
+}
+
+function maybeOcr(dets){
+  const flat = dets.filter(d => ['book','laptop','tv','cell phone'].includes(d.class));
+  if (flat.length) readText();
+}
+
+/* ============================ alive indicator ============================ */
+function paintStatus(){
+  const bar = $('statusBar');
+  if (!bar) return;
+  const live = bar.querySelector('.live');
+  const since = S.lastSpokeAt ? (performance.now() - S.lastSpokeAt) / 1000 : null;
+  if (!S.running) { live.className = 'live idle'; live.innerHTML = '<i></i>PAUSED'; }
+  else if (since !== null && since > 6) { live.className = 'live dead'; live.innerHTML = '<i></i>WORKING'; }
+  else { live.className = 'live'; live.innerHTML = '<i></i>SCANNING'; }
+  $('stObjects').textContent = S.detections.length + (S.detections.length === 1 ? ' object' : ' objects');
+  $('stSpoke').textContent = since === null ? 'listening' : 'spoke ' + Math.round(since) + 's ago';
+  $('stRate').textContent = S.detectMs ? S.detectMs + 'ms' : '—';
+}
+setInterval(() => { if (S.running) paintStatus(); }, 500);
+
+/* watchdog: if nothing has been said for 5s while running, speak anyway.
+   Silence reads as a dead app to someone who cannot see the screen. */
+setInterval(() => {
+  if (!S.running) return;
+  const since = (performance.now() - S.lastSpokeAt) / 1000;
+  if (since > 5 && !isSpeaking()) {
+    speak(pickVariant(CLEAR_LINES));
+    paintStatus();
+  }
+}, 1200);
+
+/* ============================ controls ============================ */
+async function start(){
+  S.running = true;
+  $('btnMain').classList.add('stop');
+  $('icoPlay').outerHTML = '<svg id="icoPlay" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
+  $('narrK').textContent = 'LIVE';
+  $('narrT').textContent = 'Watching ahead…';
+  if (rafId) cancelAnimationFrame(rafId);
+  loop();
+}
+function stop(){
+  S.running = false;
+  $('btnMain').classList.remove('stop');
+  $('btnMain').innerHTML = '<svg id="icoPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+  $('narrK').textContent = 'PAUSED';
+  if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+  speechSynthesis.cancel();
+  paintStatus();
+  octx.clearRect(0,0,overlay.width, overlay.height);
+  $('chips').innerHTML = '';
+}
+function toggleMain(){ S.running ? stop() : start(); }
+
+$('btnMain').onclick = toggleMain;
+$('btnRead').onclick = () => { if (!S.running) start(); readText(); };
+$('btnSet').onclick = () => $('sheet').classList.add('open');
+$('sheetClose').onclick = () => $('sheet').classList.remove('open');
+
+$('mBlind').onclick = () => setMode('blind');
+$('mTrek').onclick = () => setMode('trek');
+function setMode(m){
+  if (window.__sentinel && window.__sentinel.hudSetOn) window.__sentinel.hudSetOn(m === 'trek');
+  S.mode = m;
+  $('mBlind').setAttribute('aria-pressed', m === 'blind');
+  $('mTrek').setAttribute('aria-pressed', m === 'trek');
+  $('narrK').textContent = m === 'trek' ? 'TREKKING MODE' : 'BLIND ASSIST MODE';
+  $('narrT').textContent = m === 'trek'
+    ? 'Point the camera at the trail. I will call the ground, the step and what to step around.'
+    : 'Point the camera forward. I will say what is ahead and how far.';
+  speak(m === 'trek' ? 'Trekking mode on.' : 'Blind assist on.');
+}
+
+$('rate').oninput = e => {
+  S.interval = Number(e.target.value) * 100;
+  $('rateVal').textContent = (Number(e.target.value)/10).toFixed(1) + ' seconds between updates';
+};
+$('tVoice').onclick = e => { S.voice = !S.voice; e.currentTarget.setAttribute('aria-pressed', S.voice); if(!S.voice) speechSynthesis.cancel(); };
+$('tStrict').onclick = e => {
+  S.strict = !S.strict;
+  e.currentTarget.setAttribute('aria-pressed', S.strict);
+  if (S.strict) { S.interval = Math.max(S.interval, 2000); }
+  $('engineNote').textContent = S.strict ? 'strict: 3-frame confirmation' : 'balanced: 2-frame confirmation';
+};
+$('tShort').onclick = e => {
+  S.shortSpeech = !S.shortSpeech;
+  e.currentTarget.setAttribute('aria-pressed', S.shortSpeech);
+};
+$('tHaptic').onclick = e => { S.haptic = !S.haptic; e.currentTarget.setAttribute('aria-pressed', S.haptic); };
+$('tBoxes').onclick = e => { S.boxes = !S.boxes; e.currentTarget.setAttribute('aria-pressed', S.boxes); };
+$('delegate').onchange = async e => {
+  S.delegate = e.target.value;
+  $('engineChip').textContent = 'RELOADING';
+  S.mp = null; S.model = null;
+  await loadModel();
+};
+
+$('btnSpeed').onclick = async () => {
+  const out = $('speedOut');
+  if (!(S.mp || S.model)) { out.textContent = 'Engine not ready yet.'; return; }
+  out.textContent = 'Running 10 inferences…';
+  const t = [];
+  for (let i = 0; i < 10; i++) {
+    wctx.drawImage(video, 0, 0, work.width, work.height);
+    const t0 = performance.now();
+    try {
+      if (S.mp) { S.mpTs = Math.max((S.mpTs||0)+1, Math.round(t0)); S.mp.detectForVideo(work, S.mpTs); }
+      else { await S.model.detect(work, 6, 0.5); }
+    } catch (err) { out.textContent = 'Test failed: ' + err.message; return; }
+    t.push(performance.now() - t0);
+  }
+  t.sort((a, b) => a - b);
+  const med = Math.round(t[5]);
+  const fps = (1000 / med).toFixed(1);
+  out.textContent = `median ${med} ms · ${fps} fps · ${S.engine || 'coco-ssd'} · ${work.width}px`;
+};
+
+$('tAutoOcr').onclick = e => { S.autoOcr = !S.autoOcr; e.currentTarget.setAttribute('aria-pressed', S.autoOcr); };
+
+/* ============================ boot ============================ */
+$('gateGo').onclick = async () => {
+  try {
+    await startCamera();
+  } catch (e) {
+    $('gate').querySelector('p').textContent =
+      'Camera permission was refused. Enable camera access for this page in your browser settings, then reload.';
+    return;
+  }
+  $('gate').classList.add('hidden');
+  setMode('blind');
+  await loadModel();
+  start();
+  // idle preload: the OCR engine is ~15 MB, fetching it now avoids a stall on first use
+  setTimeout(() => { loadTesseract().catch(() => {}); }, 2500);
+};
+
+window.__sentinel = {
+  detectImage: async (imgEl) => {
+    wctx.drawImage(imgEl, 0, 0, work.width, work.height);
+    S.mpTs = Math.max((S.mpTs || 0) + 1, Math.round(performance.now()));
+    const res = S.mp.detectForVideo(work, S.mpTs);
+    const sx = overlay.width / work.width, sy = overlay.height / work.height;
+    let dets = (res.detections || []).map(d => ({
+      class: (d.categories[0].categoryName || 'object').toLowerCase(),
+      score: d.categories[0].score,
+      bbox: [d.boundingBox.originX * sx, d.boundingBox.originY * sy, d.boundingBox.width * sx, d.boundingBox.height * sy]
+    }));
+    const named = nameDetections(dets);
+    return named.map(d => ({ cls: d.class, score: +(d.score||0).toFixed(2), renamed: d.renamed || null, ns: d.nameScore ? +d.nameScore.toFixed(2) : null }));
+  },
+  loadNamer, S, start, stop, readText, setMode, buildBlindNarration, buildTrekNarration, distanceOf, sideOf, pretty, detectOnce, setDetWidth, scaleDets, stabilise, renderNarration, paintStatus, speak };
+</script>
+
+<script>
+/* ---------- TREKKING HUD: real sensors, no compositing ---------- */
+const HUD = {
+  on:false, pitch:0, roll:0, basePitch:null, steps:0, stepTimes:[], alt:null,
+  heading:0, feats:[], motionOn:false, orientOn:false
+};
+
+function hudInitSensors(){
+  if (HUD.sensorsBound) return Promise.resolve({ orient: HUD.orientOn, motion: HUD.motionOn });
+  HUD.sensorsBound = true;
+  // iOS 13+ gates sensors behind a user-gesture permission; Android fires them freely
+  const ask = Ctor => {
+    if (!Ctor || typeof Ctor.requestPermission !== 'function') return Promise.resolve(true);
+    return Ctor.requestPermission().then(r => r === 'granted').catch(() => false);
+  };
+  window.addEventListener('deviceorientation', onOrient, true);
+  window.addEventListener('devicemotion', onMotion, true);
+  HUD.orientOn = true; HUD.motionOn = true;
+  if (!HUD.hudTimer) HUD.hudTimer = setInterval(paintHud, 500);   // keep the numbers live
+  return Promise.all([ask(window.DeviceOrientationEvent), ask(window.DeviceMotionEvent)]).then(([o, m]) => {
+    if (!o && !m) console.info('SENSOR permission denied: give Motion & Orientation access in the browser');
+    if (navigator.geolocation && !HUD.geoWatch) {
+      HUD.geoWatch = navigator.geolocation.watchPosition(pos => {
+        try { geoGrade(pos); } catch (_) {}
+        paintHud();
+      }, () => {}, { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 });
+    }
+    return { orient: HUD.orientOn, motion: HUD.motionOn };
+  });
+}
+
+function onOrient(e){
+  if (e.beta == null && e.gamma == null) return;
+  // beta: front-back tilt, gamma: left-right roll, alpha: compass
+  HUD.pitch = e.beta || 0;
+  HUD.roll = e.gamma || 0;
+  HUD.heading = e.alpha || 0;
+  if (HUD.basePitch == null) HUD.basePitch = HUD.pitch;   // calibrate at start
+  paintHud();
+}
+
+function onMotion(e){
+  const a = e.accelerationIncludingGravity || e.acceleration;
+  if (!a) return;
+  const mag = Math.hypot(a.x || 0, a.y || 0, a.z || 0);
+  if (!isFinite(mag) || mag === 0) return;
+  const now = performance.now();
+  HUD.motionOn = true;
+  /* adaptive baseline: a fixed 13.2 threshold missed every phone that scales
+     acceleration differently. Track the resting level and look for a spike
+     above it, with hysteresis so one step cannot count twice. */
+  if (HUD.gBase == null) HUD.gBase = mag;
+  HUD.gBase = HUD.gBase * 0.97 + mag * 0.03;
+  const spike = mag - HUD.gBase;
+  const gap = now - (HUD.lastStep || 0);
+  if (spike > 1.6 && gap > 280 && (HUD.lastPeak == null || now - HUD.lastPeak > 280)) {
+    HUD.lastStep = now; HUD.lastPeak = now; HUD.steps++;
+    HUD.stepTimes.push(now);
+    HUD.stepTimes = HUD.stepTimes.filter(t => now - t < 20000);
+  }
+  paintHud();
+}
+
+/* ---------- grade: measured from GPS, not guessed from phone tilt ----------
+   Phone tilt tells you how the hand holds the phone. Ground slope needs a
+   ground measurement, so we use altitude change over horizontal distance and
+   only fall back to tilt (clearly labelled) when GPS altitude is unusable. */
+HUD.geo = { last: null, grade: 0, ok: false, altEma: null, at: 0, samples: 0 };
+
+function haversineM(a, b){
+  const R = 6371000, r = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+  const la1 = a.lat * r, la2 = b.lat * r;
+  const h = Math.sin(dLat/2)**2 + Math.cos(la1)*Math.cos(la2)*Math.sin(dLon/2)**2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function geoGrade(pos){
+  const c = pos.coords || {};
+  if (c.altitude == null) return;
+  if (c.accuracy != null && c.accuracy > 40) return;      // noisy fix: ignore
+  const alt = c.altitude;
+  HUD.alt = alt;
+  HUD.geo.altEma = HUD.geo.altEma == null ? alt : HUD.geo.altEma * 0.6 + alt * 0.4;
+  const p = { lat: c.latitude, lon: c.longitude, alt: HUD.geo.altEma };
+  const prev = HUD.geo.last;
+  if (!prev) { HUD.geo.last = p; return; }
+  const d = haversineM(prev, p);
+  if (d < 2.5) return;                                     // need real distance to be meaningful
+  if (d > 60) { HUD.geo.last = p; return; }                // teleport: drop it
+  const inst = Math.atan2(p.alt - prev.alt, d) * 180 / Math.PI;
+  if (Math.abs(inst) <= 35) {
+    HUD.geo.grade = HUD.geo.grade * 0.55 + inst * 0.45;
+    HUD.geo.ok = true;
+    HUD.geo.samples++;
+    HUD.geo.at = performance.now();
+  }
+  HUD.geo.last = p;
+}
+
+function slopeSource(){
+  if (HUD.geo.ok && performance.now() - HUD.geo.at < 45000) return 'gps';
+  return HUD.motionOn || HUD.orientOn ? 'tilt' : 'none';
+}
+
+function slopeValue(){
+  const src = slopeSource();
+  if (src === 'gps') return Math.max(-40, Math.min(40, HUD.geo.grade));
+  if (src === 'tilt'){
+    const d = HUD.pitch - (HUD.basePitch == null ? HUD.pitch : HUD.basePitch);
+    return Math.max(-40, Math.min(40, d));
+  }
+  return 0;
+}
+
+function gradePercent(g){ return Math.tan(g * Math.PI / 180) * 100; }
+
+function slopeWord(g){
+  const a = Math.abs(g);
+  if (a < 4) return 'level ground';
+  if (a < 9) return g > 0 ? 'gentle uphill' : 'gentle downhill';
+  if (a < 16) return g > 0 ? 'steady climb' : 'steady descent';
+  if (a < 26) return g > 0 ? 'steep climb' : 'steep drop';
+  return g > 0 ? 'very steep climb' : 'very steep drop';
+}
+
+function hudColor(g){
+  const a = Math.abs(g);
+  const cs = getComputedStyle(document.getElementById('trekHud'));
+  return a < 9 ? cs.getPropertyValue('--hud-ok').trim()
+       : a < 18 ? cs.getPropertyValue('--hud-warn').trim()
+       : cs.getPropertyValue('--hud-bad').trim();
+}
+
+function hudCompass(deg){
+  const dirs = ['N','NE','E','SE','S','SW','W','NW'];
+  return dirs[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+}
+
+function paintHud(){
+  if (!HUD.on) return;
+  const g = slopeValue();
+  const head = document.getElementById('hudHead');
+  const alt = document.getElementById('hudAlt');
+  const pace = document.getElementById('hudPace');
+  const grade = document.getElementById('hudGrade');
+  const arc = document.getElementById('hudArc');
+  const needle = document.getElementById('hudNeedle');
+  const horizon = document.getElementById('hudHorizon');
+
+  head.textContent = String(Math.round(((HUD.heading % 360) + 360) % 360)).padStart(3,'0') + ' ' + hudCompass(HUD.heading);
+  alt.textContent = HUD.alt == null ? '--' : Math.round(HUD.alt);
+  const now = performance.now();
+  const recent = HUD.stepTimes.filter(t => now - t < 12000).length;
+  pace.textContent = recent ? Math.round(recent * 5) : '--';
+  grade.textContent = (g > 0 ? '+' : '') + g.toFixed(1) + '°';
+  grade.style.color = hudColor(g);
+
+  const frac = Math.min(1, Math.abs(g) / 30);
+  arc.setAttribute('stroke-dashoffset', String(119 - 119 * frac));
+  arc.setAttribute('stroke', hudColor(g));
+  const rad = (180 - (g / 30) * 90) * Math.PI / 180;
+  needle.setAttribute('x2', String(44 + Math.cos(rad) * 26));
+  needle.setAttribute('y2', String(40 - Math.sin(rad) * 26));
+  horizon.style.transform = 'rotate(' + (-HUD.roll).toFixed(2) + 'deg)';
+  document.getElementById('hudSlopeTxt').textContent = Math.abs(g).toFixed(1) + '°';
+  document.getElementById('hudSlopeTxt').style.color = hudColor(g);
+}
+
+const TREK_WORDS = {
+  person:'hiker', chair:'bench or seat', 'stop sign':'marker', backpack:'pack',
+  bicycle:'bike', motorcycle:'motorbike', car:'vehicle', truck:'vehicle',
+  dog:'dog', cow:'animal', bench:'bench', 'potted plant':'plant',
+  'step or edge':'step or edge', rock:'rock', tree:'tree'
+};
+
+const LANE_BANDS = { left:[0,0.34], center:[0.34,0.66], right:[0.66,1] };
+
+function laneAdvice(dets, W, H){
+  /* Which line can be walked right now?
+     Each object only counts if it sits on the ground plane (box reaches the lower
+     half of the frame). Its weight is how much of that lane it covers, times how
+     close it is, so a small object far away no longer closes a whole lane. */
+  const lanes = { left: 0, center: 0, right: 0 };
+  const near  = { left: Infinity, center: Infinity, right: Infinity };
+  const who   = { left: null, center: null, right: null };
+
+  for (const d of (dets || [])){
+    const [x, y, w, h] = d.bbox;
+    const bottom = (y + h) / H;
+    if (bottom < 0.5) continue;                       // up in the air: no footing problem
+    const x0 = x / W, x1 = (x + w) / W;
+    const prox = Math.max(0, Math.min(1, (bottom - 0.5) / 0.4));   // 0 far, 1 at the feet
+    const strength = prox * (0.4 + 0.6 * Math.min(1, (h / H) * 2.2));
+    for (const l in LANE_BANDS){
+      const band = LANE_BANDS[l];
+      const overlap = Math.max(0, Math.min(x1, band[1]) - Math.max(x0, band[0])) / (band[1] - band[0]);
+      if (overlap <= 0) continue;
+      lanes[l] += overlap * strength;
+      const m = distanceOf(h, H).meters;
+      if (m < near[l]) { near[l] = m; who[l] = pretty(d.class); }
+    }
+  }
+
+  const BLOCK = 0.30;
+  const order = ['center', 'left', 'right'];
+  let best = 'center', bestScore = Infinity;
+  for (const l of order) if (lanes[l] < bestScore) { bestScore = lanes[l]; best = l; }
+  /* deadband: if the centre is effectively free, stay on it. Otherwise a single
+     small object far ahead would keep sending the walker left and right. */
+  if (lanes.center < 0.12 && lanes.center <= Math.min(lanes.left, lanes.right) + 0.08) best = 'center';
+  const anyClear = bestScore < BLOCK;
+  return {
+    best: anyClear ? best : 'hold', lane: anyClear ? best : 'hold',
+    scores: lanes, near, who, clearEnough: anyClear,
+    blocked: { left: lanes.left >= BLOCK, center: lanes.center >= BLOCK, right: lanes.right >= BLOCK }
+  };
+}
+
+function paintStepGuide(dets, W, H){
+  const card = document.getElementById('hudStep');
+  if (!card) return null;
+  const a = laneAdvice(dets, W, H);
+  const laneEls = card.querySelectorAll('.lane');
+  laneEls.forEach(el => {
+    const l = el.dataset.l;
+    const blocked = a.scores[l] >= 0.35;
+    el.dataset.state = (a.best === l) ? 'chosen' : blocked ? 'blocked' : 'clear';
+  });
+  const pickEl = document.getElementById('hudPick');
+  const idx = a.best === 'left' ? 0 : a.best === 'right' ? 2 : 1;
+  if (pickEl) pickEl.style.left = (16.6 + idx * 33.3) + '%';
+
+  const main = document.getElementById('hudStepMain');
+  const sub = document.getElementById('hudStepSub');
+  const dist = a.near[a.best];
+  if (a.best === 'hold') {
+    card.dataset.lane = 'hold';
+    if (main) main.textContent = 'STOP';
+    if (sub) sub.textContent = 'all three lines blocked, stop and re-check';
+  } else {
+    card.dataset.lane = a.best;
+    if (main) main.textContent = 'STEP ' + a.best.toUpperCase();
+    if (sub) sub.textContent = (isFinite(dist) && dist < 6)
+      ? 'clear for ' + dist.toFixed(0) + ' m · then re-check'
+      : 'clear ahead · hold this line';
+  }
+  return a;
+}
+
+function paintHudFeatures(dets, W, H){
+  if (!HUD.on) return;
+  const rail = document.getElementById('hudRail');
+  const rows = dets.slice(0, 4).map(d => {
+    const dist = distanceOf(d.bbox[3], H);
+    const label = TREK_WORDS[d.class] || d.class;
+    const m = dist.meters;
+    const kind = dist.level === 'danger' ? 'bad' : dist.level === 'warn' ? 'warn' : '';
+    return '<div class="hud-feat ' + kind + '"><b>' + label + '</b><span>' + m.toFixed(1) + ' m · ' + sideOf(d.bbox[0] + d.bbox[2]/2, W) + '</span></div>';
+  });
+  rail.innerHTML = rows.join('');
+  document.getElementById('hudScanR').textContent = dets.length + ' FEATURE' + (dets.length === 1 ? '' : 'S');
+  try { paintStepGuide(dets, W, H); } catch (e) {}
+}
+
+function hudSetOn(on){
+  HUD.on = !!on;
+  const el = document.getElementById('trekHud');
+  el.classList.toggle('on', HUD.on);
+  document.body.classList.toggle('trek', HUD.on);
+  el.setAttribute('aria-hidden', HUD.on ? 'false' : 'true');
+  if (HUD.on) { paintHud(); hudInitSensors(); }
+}
+
+// narration hook: one instruction built from lane advice + measured grade
+const _buildTrek = buildTrekNarration;
+buildTrekNarration = function(dets, W, H){
+  const base = _buildTrek(dets, W, H) || { text:'', short:'', level:'info', key:'open' };
+  if (!HUD.on) return base;
+  const tc = t => String(t || '').charAt(0).toUpperCase() + String(t || '').slice(1);
+
+  const g = slopeValue(), src = slopeSource();
+  const terrain = slopeWord(g);
+  const gradeTxt = src === 'gps'
+    ? terrain + ' at ' + (g > 0 ? '+' : '') + gradePercent(g).toFixed(0) + ' percent grade'
+    : terrain + ', grade estimated from phone tilt';
+
+  const a = laneAdvice(dets, W, H);
+  const now = performance.now();
+  const pace = HUD.stepTimes.filter(t => now - t < 12000).length;
+  const cadence = pace ? Math.round(pace * 5) : 0;
+
+  if (a.best === 'hold'){
+    const blocker = a.who.center || a.who.left || a.who.right;
+    const text = 'Stop. All three lines are blocked' + (blocker ? ', ' + blocker + ' closest' : '') + '. ' + tc(gradeTxt) + '.';
+    return { ...base, text, short: 'All lines blocked. Stop.', lane: 'hold', level: 'warn', key: 'hold' };
+  }
+
+  const blocker = a.who[a.best];
+  const dist = a.near[a.best];
+  let text, short;
+  if (a.best === 'center'){
+    const sideBlockers = ['left','right'].filter(l => a.blocked[l] && a.who[l])
+      .map(l => a.who[l] + ' on your ' + l);
+    text = 'Line is clear, step straight on'
+      + (sideBlockers.length ? ', ' + sideBlockers.join(' and ') : '')
+      + '. ' + tc(gradeTxt) + '.';
+    short = 'Clear. Step straight on.';
+  } else {
+    text = 'Step ' + a.best + (blocker ? ' to pass the ' + blocker : '') + '. ' + tc(gradeTxt) + '.';
+    short = 'Step ' + a.best + '.';
+  }
+  if (cadence >= 150){
+    text += ' Pace is fast at ' + cadence + ' steps a minute, ease off on this grade.';
+  }
+  return { ...base, text, short, lane: a.best, level: base.level === 'warn' ? 'warn' : 'info', key: 'lane' + a.best };
+};
+
+window.__sentinel.hud = HUD;
+window.__sentinel.buildTrekNarration = buildTrekNarration;
+window.__sentinel.hudSetOn = hudSetOn;
+window.__sentinel.paintHud = paintHud;
+window.__sentinel.paintHudFeatures = paintHudFeatures;
+window.__sentinel.paintStepGuide = paintStepGuide;
+window.__sentinel.laneAdvice = laneAdvice;
+window.__sentinel.slopeValue = slopeValue;
+window.__sentinel.geoGrade = geoGrade;
+window.__sentinel.slopeSource = slopeSource;
+window.__sentinel.gradePercent = gradePercent;
+window.__sentinel.haversineM = haversineM;
+window.__sentinel.slopeWord = slopeWord;
+</script>
+
+<script>
+/* ============================ AI COUNSEL ============================
+   Real-time advisory layer. Two brains, in order:
+   1) sentinelCounsel backend function (server-side key, Gemini/Baseten) - grounded
+      in this exact scene, so it cannot invent objects.
+   2) A local grounded counselor that runs offline with zero keys and gives the
+      same safety-first answers derived only from detected data.
+   The local brain is always the fallback, so counseling never goes silent.
+=================================================================== */
+(function(){
+  const FN = 'https://trevor-phillips-4c6d4c33.base44.app/functions/sentinelCounsel';
+  const AI = { busy:false, rec:null, lastQ:'', provider:'local', ocr:'' , log:[] };
+
+  /* remember the last thing SENTINEL read aloud, and any OCR text */
+  const _speak = window.speak;
+  window.speak = function(text, urgent){
+    /* only capture OCR reads into the ocr field; ordinary narration is not text in the scene */
+    if (window.__sentinelReading && String(text||'').length > 8){
+      AI.ocr = String(text||'').slice(0,600);
+      window.__sentinelReading = 0;
+    }
+    return _speak ? _speak(text, urgent) : undefined;
+  };
+  document.addEventListener('click', e => {
+    if (e.target && e.target.closest && e.target.closest('#btnRead')) window.__sentinelReading = Date.now();
+  }, true);
+  const _narr = document.getElementById('narrT');
+  function show(kicker, text){
+    const k = document.getElementById('narrK');
+    if (k) k.textContent = kicker;
+    if (_narr) _narr.textContent = text;
+  }
+
+  function sceneFrom(dets){
+    const objs = (dets||[]).slice(0,8).map(d => ({
+      label: d.label,
+      side: d.side,
+      distance_m: (d.dist && d.dist.meters) || 0,
+      level: (d.dist && d.dist.level) || '',
+      in_path: !!d.inPath,
+      confidence: +(d.score||0).toFixed(2)
+    }));
+    return {
+      mode: (typeof S !== 'undefined' && S.mode) || 'blind',
+      objects: objs,
+      ocr: AI.ocr.slice(0,500),
+      fps: (typeof S !== 'undefined' && Math.round(S.fps||0)) || 0,
+      frame_ms: (typeof S !== 'undefined' && Math.round(S.detectMs||0)) || 0
+    };
+  }
+
+  /* ---------- local grounded counselor: deterministic, offline ---------- */
+  const RANK = { danger:0, warn:1, info:2, far:3 };
+  function sideWord(side){
+    if (!side || side === 'straight ahead') return 'centre';
+    if (side === 'on your left') return 'left';
+    if (side === 'on your right') return 'right';
+    return side;
+  }
+  function norm(o){                     /* accept both raw detections and scene objects */
+    if (o == null) return null;
+    return { label: o.label || o.class || 'object', side: o.side || 'straight ahead',
+      distance_m: (o.distance_m != null ? o.distance_m : (o.dist && o.dist.meters) || 0),
+      level: o.level || (o.dist && o.dist.level) || 'far',
+      in_path: o.in_path != null ? o.in_path : !!o.inPath,
+      confidence: o.confidence != null ? o.confidence : (o.score || 0) };
+  }
+  function localCounsel(raw, question){
+    const q = String(question||'').toLowerCase();
+    const objs = (raw||[]).map(norm).filter(Boolean);
+    const list = (objs||[]).slice().sort((a,b) => (RANK[a.level]??9) - (RANK[b.level]??9) ||
+      (a.distance_m||99) - (b.distance_m||99));
+    const wantsRead = /read|text|sign|say|written|label|board/.test(q);
+    const wantsWhere = /where|which side|left or right|nearest|closest|around me/.test(q);
+    const wantsPath  = /walk|move|go|forward|safe|path|step|can i/.test(q) || (!q);
+    const inPath = list.filter(o => o.in_path);
+
+    if (wantsRead){
+      if (!AI.ocr) return 'No readable text is detected yet. Hold the page steady in front of the camera and I will read it.';
+      return 'Text on screen: ' + AI.ocr.slice(0,180) + '.';
+    }
+    if (!list.length){
+      return 'Nothing is detected ahead right now. Keep the cane forward and move slowly; I will call out anything I see.';
+    }
+    const first = list[0];
+    const m = first.distance_m ? (Math.round(first.distance_m*10)/10) + ' metres' : 'close';
+    if (wantsWhere){
+      const parts = list.slice(0,3).map(o => `${o.label} ${sideWord(o.side)}${o.distance_m ? ' at ' + (Math.round(o.distance_m*10)/10) + ' metres' : ''}`);
+      return 'Nearest: ' + parts.join(', ') + '.';
+    }
+    if (first.level === 'danger' || (first.distance_m && first.distance_m < 1)){
+      const steer = first.side === 'on your left' ? 'Stop. Bear right and step past it.'
+        : first.side === 'on your right' ? 'Stop. Bear left and step past it.'
+        : 'Stop and step around it.';
+      return `${cap(first.label)} ${m} ahead, ${sideWord(first.side)}. ${steer}`;
+    }
+    if (inPath.length){
+      const b = inPath[0];
+      return `Path is partly blocked: ${b.label} ${sideWord(b.side)}${b.distance_m ? ' at ' + (Math.round(b.distance_m*10)/10) + ' metres' : ''}. Move slowly and keep your line to the clear side.`;
+    }
+    if (wantsPath){
+      return `Path looks clear of detected objects. Nearest is ${first.label} ${sideWord(first.side)}${first.distance_m ? ', ' + (Math.round(first.distance_m*10)/10) + ' metres' : ''}. Proceed slowly.`;
+    }
+    return `${cap(first.label)} ${sideWord(first.side)}${first.distance_m ? ', ' + (Math.round(first.distance_m*10)/10) + ' metres' : ''}. ${list.length > 1 ? 'Also ' + list[1].label + ' ' + sideWord(list[1].side) + '.' : ''}`;
+  }
+  function cap(s){ s = String(s||''); return s.charAt(0).toUpperCase() + s.slice(1); }
+
+  /* ---------- cloud brain: backend function, grounded, key stays server-side ---------- */
+  async function cloudCounsel(scene, question){
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 6000);
+    try{
+      const r = await fetch(FN, {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ question, scene }), signal: ctl.signal
+      });
+      const d = await r.json();
+      clearTimeout(timer);
+      if (d && d.ok && d.answer) return { answer: d.answer, provider: d.provider || 'cloud' };
+      return null;
+    }catch(_){ clearTimeout(timer); return null; }
+  }
+
+  async function answer(question, opts){
+    if (AI.busy) return null;
+    AI.busy = true;
+    const objs = (typeof S !== 'undefined' ? sceneFrom(S.detections).objects : []);
+    const scene = sceneFrom(typeof S !== 'undefined' ? S.detections : []);
+    show('AI COUNSEL', question ? 'Thinking about: ' + question : 'Reading the scene…');
+    let out = null;
+    if (!(opts && opts.localOnly)){
+      out = await cloudCounsel(scene, question);
+    }
+    if (!out){
+      out = { answer: localCounsel(objs, question), provider: 'local' };
+    }
+    AI.provider = out.provider; AI.lastQ = question || '';
+    AI.log.push({ q: question, a: out.answer, p: out.provider, at: Date.now() });
+    show('AI · ' + (out.provider === 'local' ? 'ON-DEVICE' : 'CLOUD'), out.answer);
+    if (typeof speak === 'function') speak(out.answer, false);
+    AI.busy = false;
+    return out;
+  }
+
+  function listen(){
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR){ answer('', { localOnly:true }); return; }
+    if (AI.rec){ try{ AI.rec.abort(); }catch(_){} AI.rec = null; }
+    const rec = new SR();
+    AI.rec = rec;
+    rec.lang = 'en-IN'; rec.interimResults = false; rec.maxAlternatives = 1; rec.continuous = false;
+    show('LISTENING', 'Ask me anything about what is ahead: can I walk, what is nearest, read the text.');
+    rec.onresult = e => {
+      const q = (e.results && e.results[0] && e.results[0][0] && e.results[0][0].transcript || '').trim();
+      AI.rec = null;
+      answer(q);
+    };
+    rec.onerror = () => { AI.rec = null; answer('', { localOnly:true }); };
+    rec.onend = () => { AI.rec = null; };
+    try{ rec.start(); }catch(_){ answer('', { localOnly:true }); }
+  }
+
+  const btn = document.getElementById('btnAsk');
+  if (btn) btn.addEventListener('click', listen);
+
+  /* quiet proactive line: when a danger first appears and nothing was spoken about it */
+  let lastDanger = '';
+  setInterval(() => {
+    if (typeof S === 'undefined' || !S.running || AI.busy) return;
+    const objs = sceneFrom(S.detections).objects;
+    const danger = objs.find(o => o.level === 'danger' || (o.distance_m && o.distance_m < 1) || o.in_path);
+    if (!danger) { lastDanger = ''; return; }
+    const key = danger.label + '|' + danger.side;
+    if (key === lastDanger) return;
+    lastDanger = key;
+    const line = localCounsel([danger], 'can i walk');
+    if (Date.now() - (window.__aiSpokeAt || 0) > 2600){
+      window.__aiSpokeAt = Date.now();
+      show('AI · ON-DEVICE', line);
+      if (typeof speak === 'function') speak(line, danger.level === 'danger');
+    }
+  }, 2200);
+
+  window.__aiCounsel = { answer, local: localCounsel, scene: sceneFrom, state: AI, listen };
+})();
+</script>
+<script id="nv-resume-kit">
+(function(){
+  var K = '__nvResumeKit';
+  if(window[K]) return; window[K] = 1;
+
+  function forceReveal(){
+    /* 1. entry animations, loaders and curtains that gate the whole page */
+    var sel = ['#intro','.intro','#loader','.loader','#preloader','.preloader','.site-loader','#curtain','.curtain','#splash','.splash'];
+    sel.forEach(function(q){
+      document.querySelectorAll(q).forEach(function(el){
+        if(!el || el.dataset.nvDone) return;
+        el.dataset.nvDone = '1';
+        el.style.transition = 'opacity .25s ease';
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        setTimeout(function(){ el.style.display = 'none'; el.setAttribute('aria-hidden','true'); }, 260);
+      });
+    });
+    /* 2. scroll / modal locks left behind by a frozen tab */
+    document.documentElement.style.overflow = '';
+    document.body.style.overflow = '';
+    ['locked','no-scroll','noscroll','menu-open','modal-open','is-loading','loading','hidden-all'].forEach(function(c){
+      document.body.classList.remove(c); document.documentElement.classList.remove(c);
+    });
+    /* 3. layout containers stuck at opacity 0 because a scroll observer never fired */
+    document.querySelectorAll('main,section,header,footer,.wrap,.hero,.hero-inner,.page,.content').forEach(function(el){
+      var s = getComputedStyle(el);
+      if(parseFloat(s.opacity) === 0 || s.visibility === 'hidden'){
+        el.style.opacity = '1'; el.style.visibility = 'visible';
+      }
+    });
+  }
+
+  function wake(){
+    try{ window.dispatchEvent(new Event('resize')); }catch(e){}
+    try{ window.dispatchEvent(new Event('scroll')); }catch(e){}
+    try{ document.dispatchEvent(new Event('nv:resume')); }catch(e){}
+    if(typeof window.__nvResume === 'function'){ try{ window.__nvResume(); }catch(e){} }
+  }
+
+  function canvasGuard(){
+    var list = document.querySelectorAll('canvas');
+    for(var i=0;i<list.length;i++){
+      var c = list[i];
+      if(c[K]) continue;
+      c[K] = 1;
+      c.addEventListener('webglcontextlost', function(e){ e.preventDefault(); this.setAttribute('data-gl-lost','1'); }, false);
+      c.addEventListener('webglcontextrestored', function(){ this.removeAttribute('data-gl-lost'); wake(); }, false);
+    }
+  }
+
+  window.addEventListener('pageshow', function(e){
+    if(e.persisted){ forceReveal(); setTimeout(wake, 60); setTimeout(canvasGuard, 120); }
+  }, false);
+
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState === 'visible'){
+      canvasGuard(); wake();
+      setTimeout(forceReveal, 900);
+    }
+  }, false);
+
+  window.addEventListener('load', function(){
+    try{ sessionStorage.setItem('nv-seen','1'); }catch(e){}
+    canvasGuard();
+  });
+
+  /* last resort: never leave the visitor on a blank page */
+  setTimeout(function(){ if(document.visibilityState === 'visible') forceReveal(); }, 5000);
+  window.__nvForceReveal = forceReveal;
+})();
+
+</script>
+</body>
+</html>
